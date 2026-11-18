@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../models/insumo_model.dart';
+import '../../services/sync_service.dart';
 import 'insumo_detail_screen.dart';
 
 class InsumosScreen extends StatefulWidget {
@@ -24,6 +25,7 @@ class _InsumosScreenState extends State<InsumosScreen> {
   }
 
   Future<void> _loadInsumos() async {
+    await SyncService.instance.sincronizarCatalogoDesdeApi();
     final list = await DatabaseHelper.instance.getAllInsumos();
     if (mounted) {
       setState(() {

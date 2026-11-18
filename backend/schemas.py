@@ -1,0 +1,137 @@
+from datetime import datetime
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+
+class LoginRequest(BaseModel):
+    identificador: Optional[str] = Field(None, min_length=3, max_length=30)
+    rut: Optional[str] = Field(None, min_length=3, max_length=30)
+    pin: str = Field(..., pattern=r"^\d{6}$", description="PIN numérico de 6 dígitos")
+
+    @field_validator("pin")
+    @classmethod
+    def check_pin(cls, v: str) -> str:
+        if not v.isdigit() or len(v) != 6:
+            raise ValueError("El PIN debe tener exactamente 6 dígitos numéricos.")
+        return v
+
+    def get_identificador(self) -> str:
+        val = self.identificador or self.rut
+        if not val:
+            raise ValueError("Debe proporcionar identificador o rut.")
+        return val
+
+
+class VerifyPinRequest(BaseModel):
+    pin: str = Field(..., pattern=r"^\d{6}$")
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=16, max_length=256)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    id_usuario: str
+    rut: str
+    nombre: str
+    rol: str
+
+
+class InsumoOut(BaseModel):
+    id: str
+    id_producto: int
+    codigo: str
+    nombre: str
+    categoria: str
+    descripcion: str
+    stock_actual: float
+    stock_minimo: float
+    unidad_medida: str
+    requires_diio: bool
+    bodega: str
+    bajo_stock: bool
+
+
+class ProductoCreate(BaseModel):
+    id_bodega: int = Field(..., ge=1)
+    id_categoria: int = Field(..., ge=1)
+    codigo_sku: str = Field(..., min_length=2, max_length=60)
+    descripcion: str = Field(..., min_length=2, max_length=180)
+    detalle_tecnico: Optional[str] = Field(None, max_length=500)
+    stock_actual: float = Field(0.0, ge=0)
+    stock_minimo: float = Field(0.0, ge=0)
+    unidad_medida: str = Field(..., min_length=1, max_length=20)
+
+
+class ProductoUpdate(BaseModel):
+    descripcion: Optional[str] = Field(None, min_length=2, max_length=180)
+    detalle_tecnico: Optional[str] = Field(None, max_length=500)
+    stock_minimo: Optional[float] = Field(None, ge=0)
+    unidad_medida: Optional[str] = Field(None, min_length=1, max_length=20)
+    activo: Optional[bool] = None
+
+
+class MovimientoItemIn(BaseModel):
+    id_transaccion_local: Optional[str] = Field(None, min_length=8, max_length=64)
+    client_transaction_id: Optional[str] = Field(None, min_length=8, max_length=64)
+    id_producto: Optional[int] = Field(None, ge=1)
+    insumo_id: Optional[str] = Field(None, min_length=1, max_length=32)
+    tipo_operacion: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
+    tipo_movimiento: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
+    cantidad: float = Field(..., gt=0, le=1_000_000)
+    diio: Optional[str] = Field(None, max_length=40)
+    id_animal: Optional[str] = Field(None, max_length=36)
+    id_proveedor: Optional[int] = Field(None, ge=1)
+    documento_referencia: Optional[str] = Field(None, max_length=100)
+    observacion: Optional[str] = Field(None, max_length=500)
+    fecha_hora_cliente: Optional[datetime] = None
+    fecha_movimiento: Optional[datetime] = None
+
+    def resolve_tx_id(self) -> str:
+        tx = self.id_transaccion_local or self.client_transaction_id
+        if not tx:
+            raise ValueError("Se requiere id_transaccion_local o client_transaction_id.")
+        return tx
+
+    def resolve_producto_id(self) -> int:
+        if self.id_producto is not None:
+            return self.id_producto
+        if self.insumo_id is not None:
+            return int(self.insumo_id)
+        raise ValueError("Se requiere id_producto o insumo_id.")
+
+    def resolve_tipo(self) -> str:
+        raw = self.tipo_operacion or self.tipo_movimiento
+        if not raw:
+            raise ValueError("Se requiere tipo_operacion o tipo_movimiento.")
+        return "EGRESO" if raw == "RETIRO" else raw
+
+    def resolve_fecha_cliente(self) -> Optional[datetime]:
+        return self.fecha_hora_cliente or self.fecha_movimiento
+
+
+class BatchSyncRequest(BaseModel):
+    timestamp: Optional[str] = None
+    transacciones: list[MovimientoItemIn] = Field(..., min_length=1, max_length=100)
+
+
+class UsuarioCreate(BaseModel):
+    identificador: str = Field(..., min_length=3, max_length=30)
+    nombre_completo: str = Field(..., min_length=2, max_length=120)
+    pin: str = Field(..., pattern=r"^\d{6}$")
+    nombre_rol: Literal[
+        "ADMINISTRADOR", "ASISTENTE_BODEGA", "OPERARIO", "OPERARIO_SANITARIO"
+    ]
+
+
+class UsuarioUpdate(BaseModel):
+    nombre_completo: Optional[str] = Field(None, min_length=2, max_length=120)
+    nombre_rol: Optional[
+        Literal["ADMINISTRADOR", "ASISTENTE_BODEGA", "OPERARIO", "OPERARIO_SANITARIO"]
+    ] = None
+    activo: Optional[bool] = None
+    pin: Optional[str] = Field(None, pattern=r"^\d{6}$")

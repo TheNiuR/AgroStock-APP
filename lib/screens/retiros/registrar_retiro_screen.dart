@@ -18,12 +18,24 @@ class RegistrarRetiroScreen extends StatefulWidget {
 class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
   List<InsumoModel> _insumos = [];
   InsumoModel? _selectedInsumo;
+  String _tipoOperacion = 'EGRESO';
   final TextEditingController _cantidadController = TextEditingController(text: '50');
   final TextEditingController _observacionController = TextEditingController(text: 'Retiro para aplicación en lote 3.');
   final TextEditingController _diioController = TextEditingController();
+  final TextEditingController _documentoController = TextEditingController();
 
   bool _isLoading = false;
   bool _isQuantityExceeded = false;
+
+  bool get _canIngreso {
+    final rol = AuthService.instance.currentUser?.rol.toUpperCase() ?? '';
+    return rol == 'ADMINISTRADOR' || rol == 'ASISTENTE_BODEGA';
+  }
+
+  bool get _canDiio {
+    final rol = AuthService.instance.currentUser?.rol.toUpperCase() ?? '';
+    return rol == 'ADMINISTRADOR' || rol == 'OPERARIO_SANITARIO';
+  }
 
   @override
   void initState() {
@@ -37,6 +49,7 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
     _cantidadController.dispose();
     _observacionController.dispose();
     _diioController.dispose();
+    _documentoController.dispose();
     super.dispose();
   }
 
@@ -62,7 +75,7 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
     if (_selectedInsumo == null) return;
     final entered = double.tryParse(_cantidadController.text) ?? 0;
     setState(() {
-      _isQuantityExceeded = entered > _selectedInsumo!.stockActual;
+      _isQuantityExceeded = _tipoOperacion == 'EGRESO' && entered > _selectedInsumo!.stockActual;
     });
   }
 
@@ -77,7 +90,7 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
       return;
     }
 
-    if (_isQuantityExceeded) {
+    if (_tipoOperacion == 'EGRESO' && _isQuantityExceeded) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Regla crítica: No es posible retirar más stock del disponible.'),
@@ -87,14 +100,35 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
       return;
     }
 
-    if (_selectedInsumo!.requiresDiio && _diioController.text.trim().isEmpty) {
+    if (_tipoOperacion == 'INGRESO' && _documentoController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Control Sanitario SAG: El número de arete DIIO es obligatorio.'),
+          content: Text('El ingreso requiere número de guía o documento de referencia.'),
           backgroundColor: AppColors.warning,
         ),
       );
       return;
+    }
+
+    if (_tipoOperacion == 'EGRESO' && _selectedInsumo!.requiresDiio) {
+      if (!_canDiio) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tu perfil no está autorizado para retirar insumos con trazabilidad DIIO.'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        return;
+      }
+      if (_diioController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Control Sanitario SAG: El número de arete DIIO es obligatorio.'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+        return;
+      }
     }
 
     setState(() {
@@ -104,13 +138,12 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
     final user = AuthService.instance.currentUser;
     final rut = user?.rut ?? 'OPERARIO-OFFLINE';
 
-    // 1. Descuento atómico local en SQLite (asegura stock no negativo)
-    final descuentoOk = await DatabaseHelper.instance.descontarStockLocal(
-      _selectedInsumo!.id,
-      cantidad,
-    );
+    // 1. Actualización atómica local en SQLite
+    final stockOk = _tipoOperacion == 'INGRESO'
+        ? await DatabaseHelper.instance.sumarStockLocal(_selectedInsumo!.id, cantidad)
+        : await DatabaseHelper.instance.descontarStockLocal(_selectedInsumo!.id, cantidad);
 
-    if (!descuentoOk) {
+    if (!stockOk) {
       setState(() {
         _isLoading = false;
       });
@@ -129,11 +162,14 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
       insumoId: _selectedInsumo!.id,
       insumoCodigo: _selectedInsumo!.codigo,
       insumoNombre: _selectedInsumo!.nombre,
-      tipoMovimiento: 'RETIRO',
+      tipoMovimiento: _tipoOperacion,
       cantidad: cantidad,
       unidadMedida: _selectedInsumo!.unidadMedida,
       observacion: _observacionController.text.trim(),
-      diio: _selectedInsumo!.requiresDiio ? _diioController.text.trim() : null,
+      diio: (_tipoOperacion == 'EGRESO' && _selectedInsumo!.requiresDiio)
+          ? _diioController.text.trim().toUpperCase()
+          : null,
+      documentoReferencia: _tipoOperacion == 'INGRESO' ? _documentoController.text.trim() : null,
       rutUsuario: rut,
       syncStatus: 'PENDIENTE',
     );
@@ -236,6 +272,45 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                 ),
               const SizedBox(height: 18),
 
+              // Selector de tipo de operación (solo visible para roles con permiso de ingreso)
+              if (_canIngreso) ...[
+                const Text(
+                  'Tipo de operación',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Retiro (Egreso)'),
+                        selected: _tipoOperacion == 'EGRESO',
+                        onSelected: (_) {
+                          setState(() {
+                            _tipoOperacion = 'EGRESO';
+                            _validateQuantity();
+                          });
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Ingreso (Guía)'),
+                        selected: _tipoOperacion == 'INGRESO',
+                        onSelected: (_) {
+                          setState(() {
+                            _tipoOperacion = 'INGRESO';
+                            _validateQuantity();
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+              ],
+
               // Campo de Cantidad y Unidad
               const Text(
                 'Cantidad',
@@ -321,8 +396,8 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                 ),
               ],
 
-              // Campo Arete DIIO (si el producto lo requiere)
-              if (_selectedInsumo?.requiresDiio ?? false) ...[
+              // Campo Arete DIIO (si el producto lo requiere y es EGRESO)
+              if (_tipoOperacion == 'EGRESO' && (_selectedInsumo?.requiresDiio ?? false)) ...[
                 const SizedBox(height: 16),
                 const Text(
                   'Número Arete DIIO (SAG)',
@@ -341,7 +416,36 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                     controller: _diioController,
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                     decoration: const InputDecoration(
-                      hintText: 'Ej: CL-102.839.201',
+                      hintText: 'Ej: CL-123456789',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                  ),
+                ),
+              ],
+
+              // Campo Guía / Documento de Referencia (para INGRESO)
+              if (_tipoOperacion == 'INGRESO') ...[
+                const SizedBox(height: 16),
+                const Text(
+                  'Guía de Despacho / Documento',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  height: 54,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: TextField(
+                    controller: _documentoController,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    decoration: const InputDecoration(
+                      hintText: 'Ej: GD-2026-001',
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,

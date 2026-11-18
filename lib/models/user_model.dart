@@ -3,6 +3,7 @@ class UserModel {
   final String nombre;
   final String rol;
   final String? token;
+  final String? refreshToken;
   final bool isGuest;
 
   UserModel({
@@ -10,6 +11,7 @@ class UserModel {
     required this.nombre,
     required this.rol,
     this.token,
+    this.refreshToken,
     this.isGuest = false,
   });
 
@@ -19,6 +21,7 @@ class UserModel {
       nombre: 'Operario Invitado',
       rol: 'Invitado',
       token: null,
+      refreshToken: null,
       isGuest: true,
     );
   }
@@ -27,8 +30,9 @@ class UserModel {
     return UserModel(
       rut: json['rut'] ?? '',
       nombre: json['nombre'] ?? 'Usuario',
-      rol: json['rol'] ?? 'Operario',
+      rol: json['rol'] ?? 'OPERARIO',
       token: json['token'] ?? json['access_token'],
+      refreshToken: json['refresh_token'],
       isGuest: json['is_guest'] ?? false,
     );
   }
@@ -39,6 +43,7 @@ class UserModel {
       'nombre': nombre,
       'rol': rol,
       'token': token,
+      'refresh_token': refreshToken,
       'is_guest': isGuest,
     };
   }
@@ -49,6 +54,7 @@ class UserModel {
       'nombre': nombre,
       'rol': rol,
       'token': token,
+      'refresh_token': refreshToken,
       'isGuest': isGuest ? 1 : 0,
     };
   }
@@ -59,6 +65,7 @@ class UserModel {
       nombre: map['nombre'] ?? '',
       rol: map['rol'] ?? '',
       token: map['token'],
+      refreshToken: map['refresh_token'],
       isGuest: (map['isGuest'] ?? 0) == 1,
     );
   }

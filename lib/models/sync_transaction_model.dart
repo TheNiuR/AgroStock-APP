@@ -5,11 +5,12 @@ class SyncTransactionModel {
   final String insumoId;
   final String insumoCodigo;
   final String insumoNombre;
-  final String tipoMovimiento; // "RETIRO" o "INGRESO"
+  final String tipoMovimiento; // "EGRESO", "INGRESO" o "RETIRO"
   final double cantidad;
   final String unidadMedida;
   final String observacion;
   final String? diio; // Arete DIIO obligatorio para fármacos/ganado
+  final String? documentoReferencia; // Guía de despacho para ingresos
   final String fechaLocal; // ISO-8601
   final String rutUsuario;
   String syncStatus; // "PENDIENTE", "SINCRONIZADO", "ERROR"
@@ -26,6 +27,7 @@ class SyncTransactionModel {
     required this.unidadMedida,
     this.observacion = '',
     this.diio,
+    this.documentoReferencia,
     String? fechaLocal,
     required this.rutUsuario,
     this.syncStatus = 'PENDIENTE',
@@ -45,6 +47,7 @@ class SyncTransactionModel {
       'unidad_medida': unidadMedida,
       'observacion': observacion,
       'diio': diio,
+      'documento_referencia': documentoReferencia,
       'fecha_local': fechaLocal,
       'rut_usuario': rutUsuario,
       'sync_status': syncStatus,
@@ -64,6 +67,7 @@ class SyncTransactionModel {
       unidadMedida: map['unidad_medida'] ?? 'kg',
       observacion: map['observacion'] ?? '',
       diio: map['diio'],
+      documentoReferencia: map['documento_referencia'],
       fechaLocal: map['fecha_local'],
       rutUsuario: map['rut_usuario'] ?? '',
       syncStatus: map['sync_status'] ?? 'PENDIENTE',
@@ -79,11 +83,10 @@ class SyncTransactionModel {
       'insumo_id': insumoId,
       'tipo_movimiento': tipoMovimiento,
       'cantidad': cantidad,
-      'unidad_medida': unidadMedida,
       'observacion': observacion,
       'diio': diio,
+      'documento_referencia': documentoReferencia,
       'fecha_movimiento': fechaLocal,
-      'rut_operario': rutUsuario,
     };
   }
 }

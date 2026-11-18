@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:sqflite/sqflite.dart';
 import '../core/constants/api_constants.dart';
 import '../core/database/database_helper.dart';
-import '../models/sync_transaction_model.dart';
+import '../models/insumo_model.dart';
+import 'auth_service.dart';
 
 class SyncResult {
   final bool success;
@@ -20,7 +22,7 @@ class SyncService {
   static final SyncService instance = SyncService._init();
   SyncService._init();
 
-  // Ejecuta la sincronización en lote (Batch Sync) con FastAPI
+  // Ejecuta la sincronización en lote (Batch Sync) con FastAPI usando JWT
   Future<SyncResult> sincronizarColaPendiente() async {
     final pendientes = await DatabaseHelper.instance.getTransaccionesPendientes();
 
@@ -32,24 +34,38 @@ class SyncService {
       );
     }
 
-    // Construcción del lote con identificadores únicos de cliente (UUID) para idempotencia
     final payload = {
-      'timestamp': DateTime.now().toIso8601String(),
+      'timestamp': DateTime.now().toUtc().toIso8601String(),
       'transacciones': pendientes.map((t) => t.toApiPayload()).toList(),
     };
 
     try {
-      final response = await http
+      var response = await http
           .post(
             Uri.parse('${ApiConstants.baseUrl}${ApiConstants.syncBatch}'),
-            headers: {'Content-Type': 'application/json'},
+            headers: AuthService.instance.authHeaders,
             body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 8));
 
+      // Si el access token expiró (401), intentar refrescarlo una vez
+      if (response.statusCode == 401) {
+        final refreshed = await AuthService.instance.refreshSession();
+        if (refreshed) {
+          response = await http
+              .post(
+                Uri.parse('${ApiConstants.baseUrl}${ApiConstants.syncBatch}'),
+                headers: AuthService.instance.authHeaders,
+                body: jsonEncode(payload),
+              )
+              .timeout(const Duration(seconds: 8));
+        }
+      }
+
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body);
         final confirmados = data['procesados'] as List<dynamic>? ?? [];
+        final rechazados = data['rechazados'] as List<dynamic>? ?? [];
 
         for (var c in confirmados) {
           final clientUuid = c['client_transaction_id'];
@@ -57,10 +73,24 @@ class SyncService {
           await DatabaseHelper.instance.marcarTransaccionSincronizada(clientUuid, serverId);
         }
 
+        for (var r in rechazados) {
+          final clientUuid = r['client_transaction_id'];
+          final detail = r['detail']?.toString() ?? 'Rechazado por el servidor';
+          await DatabaseHelper.instance.marcarTransaccionError(clientUuid, detail);
+        }
+
         return SyncResult(
-          success: true,
+          success: rechazados.isEmpty,
           totalProcesados: confirmados.length,
-          mensaje: 'Se sincronizaron con éxito ${confirmados.length} operaciones.',
+          mensaje: rechazados.isEmpty
+              ? 'Se sincronizaron con éxito ${confirmados.length} operaciones.'
+              : 'Sincronizadas: ${confirmados.length}. Rechazadas: ${rechazados.length}.',
+        );
+      } else if (response.statusCode == 401) {
+        return SyncResult(
+          success: false,
+          totalProcesados: 0,
+          mensaje: 'Sesión expirada. Vuelve a iniciar sesión para sincronizar.',
         );
       } else {
         return SyncResult(
@@ -69,14 +99,48 @@ class SyncService {
           mensaje: 'Error del servidor: Código ${response.statusCode}',
         );
       }
-    } catch (e) {
-      // Simulación offline si no hay backend activo en el entorno
-      // Permite probar la cola de sincronización con respuesta exitosa simulada si se desea
+    } catch (_) {
       return SyncResult(
         success: false,
         totalProcesados: 0,
         mensaje: 'Sin conexión con el servidor FastAPI. Las transacciones se mantienen seguras en SQLite.',
       );
     }
+  }
+
+  // Actualiza el catálogo local de SQLite desde FastAPI cuando hay red
+  Future<bool> sincronizarCatalogoDesdeApi() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('${ApiConstants.baseUrl}${ApiConstants.insumos}'),
+            headers: AuthService.instance.authHeaders,
+          )
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final List<dynamic> list = jsonDecode(response.body);
+        final db = await DatabaseHelper.instance.database;
+        for (var item in list) {
+          final insumo = InsumoModel(
+            id: item['id'].toString(),
+            codigo: item['codigo'] ?? '',
+            nombre: item['nombre'] ?? '',
+            categoria: item['categoria'] ?? '',
+            descripcion: item['descripcion'] ?? '',
+            stockActual: (item['stock_actual'] ?? 0).toDouble(),
+            unidadMedida: item['unidad_medida'] ?? 'kg',
+            requiresDiio: item['requires_diio'] == true,
+          );
+          await db.insert(
+            'insumos',
+            insumo.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 }

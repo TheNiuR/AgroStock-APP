@@ -22,13 +22,21 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _createDB,
+      onUpgrade: _upgradeDB,
     );
   }
 
+  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE usuarios ADD COLUMN refresh_token TEXT');
+      await db.execute('ALTER TABLE sync_queue ADD COLUMN documento_referencia TEXT');
+    }
+  }
+
   Future<void> _createDB(Database db, int version) async {
-    // 1. Tabla de Usuarios Locales (Caché de sesión y PIN cifrado)
+    // 1. Tabla de Usuarios Locales (Caché de sesión)
     await db.execute('''
       CREATE TABLE usuarios (
         rut TEXT PRIMARY KEY,
@@ -36,6 +44,7 @@ class DatabaseHelper {
         rol TEXT NOT NULL,
         pin_hash TEXT,
         token TEXT,
+        refresh_token TEXT,
         isGuest INTEGER NOT NULL DEFAULT 0
       )
     ''');
@@ -66,6 +75,7 @@ class DatabaseHelper {
         unidad_medida TEXT NOT NULL,
         observacion TEXT,
         diio TEXT,
+        documento_referencia TEXT,
         fecha_local TEXT NOT NULL,
         rut_usuario TEXT NOT NULL,
         sync_status TEXT NOT NULL DEFAULT 'PENDIENTE',
@@ -220,6 +230,23 @@ class DatabaseHelper {
       await txn.update(
         'insumos',
         {'stock_actual': nuevoStock},
+        where: 'id = ?',
+        whereArgs: [insumoId],
+      );
+      return true;
+    });
+  }
+
+  // Suma local inmediata para ingresos autorizados
+  Future<bool> sumarStockLocal(String insumoId, double cantidad) async {
+    final db = await instance.database;
+    return await db.transaction((txn) async {
+      final insumoData = await txn.query('insumos', where: 'id = ?', whereArgs: [insumoId]);
+      if (insumoData.isEmpty) return false;
+      final stockActual = (insumoData.first['stock_actual'] as num).toDouble();
+      await txn.update(
+        'insumos',
+        {'stock_actual': stockActual + cantidad},
         where: 'id = ?',
         whereArgs: [insumoId],
       );

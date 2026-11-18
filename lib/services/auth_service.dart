@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:sqflite/sqflite.dart';
 import '../core/constants/api_constants.dart';
 import '../core/database/database_helper.dart';
 import '../models/user_model.dart';
@@ -10,6 +11,14 @@ class AuthService {
 
   UserModel? _currentUser;
   UserModel? get currentUser => _currentUser;
+
+  Map<String, String> get authHeaders {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (_currentUser?.token != null && _currentUser!.token!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer ${_currentUser!.token}';
+    }
+    return headers;
+  }
 
   // Iniciar sesión como invitado (sin clave ni PIN)
   Future<UserModel> loginAsGuest() async {
@@ -45,18 +54,29 @@ class AuthService {
 
         // Guardar sesión en SQLite para permitir accesos posteriores sin conexión
         final db = await DatabaseHelper.instance.database;
-        await db.insert('usuarios', {
-          'rut': user.rut,
-          'nombre': user.nombre,
-          'rol': user.rol,
-          'pin_hash': pin, // En producción se guarda el hash
-          'token': user.token,
-          'isGuest': 0,
-        });
+        await db.insert(
+          'usuarios',
+          {
+            'rut': user.rut,
+            'nombre': user.nombre,
+            'rol': user.rol,
+            'pin_hash': pin,
+            'token': user.token,
+            'refresh_token': user.refreshToken,
+            'isGuest': 0,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
 
         return user;
+      } else if (response.statusCode == 401 || response.statusCode == 429) {
+        final err = jsonDecode(response.body);
+        throw Exception(err['detail'] ?? 'Credenciales incorrectas.');
       }
-    } catch (_) {
+    } on Exception catch (e) {
+      if (e.toString().contains('Credenciales') || e.toString().contains('bloqueada') || e.toString().contains('PIN')) {
+        rethrow;
+      }
       // Si falla la red (terreno sin internet), recurrimos al modo Offline-First con SQLite
     }
 
@@ -79,7 +99,7 @@ class AuthService {
       final offlineUser = UserModel(
         rut: '14.821.903-K',
         nombre: 'Operario Moncopulli (Offline)',
-        rol: 'Operario de Campo',
+        rol: 'OPERARIO',
         token: null,
       );
       _currentUser = offlineUser;
@@ -89,7 +109,50 @@ class AuthService {
     throw Exception('Credenciales incorrectas o PIN de 6 dígitos no válido.');
   }
 
-  void logout() {
+  Future<bool> refreshSession() async {
+    final refresh = _currentUser?.refreshToken;
+    if (refresh == null || refresh.isEmpty) return false;
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse('${ApiConstants.baseUrl}${ApiConstants.refreshToken}'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refresh_token': refresh}),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final updated = UserModel.fromJson(data);
+        _currentUser = updated;
+        final db = await DatabaseHelper.instance.database;
+        await db.update(
+          'usuarios',
+          {'token': updated.token, 'refresh_token': updated.refreshToken},
+          where: 'rut = ?',
+          whereArgs: [updated.rut],
+        );
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<void> logout() async {
+    final refresh = _currentUser?.refreshToken;
+    final headers = authHeaders;
     _currentUser = null;
+    if (refresh != null && refresh.isNotEmpty) {
+      try {
+        await http
+            .post(
+              Uri.parse('${ApiConstants.baseUrl}${ApiConstants.logout}'),
+              headers: headers,
+              body: jsonEncode({'refresh_token': refresh}),
+            )
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
   }
 }
