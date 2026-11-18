@@ -1,7 +1,6 @@
 class ApiConstants {
-  // URL base hacia FastAPI (desplegada en Railway o local en desarrollo)
-  // Para emulador Android usar 10.0.2.2, o URL en la nube de producción
-  static const String baseUrl = 'http://10.0.2.2:8000';
+  // URL base hacia FastAPI desplegada en Railway
+  static const String baseUrl = 'https://function-bun-production-569d7430.up.railway.app';
 
   // Endpoints de Autenticación
   static const String login = '/api/v1/auth/login';
