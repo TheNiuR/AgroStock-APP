@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../services/auth_service.dart';
 import '../../services/sync_service.dart';
+import '../admin/admin_reportes_screen.dart';
 import '../auth/login_screen.dart';
 
 class PerfilScreen extends StatefulWidget {
@@ -254,7 +255,31 @@ class _PerfilScreenState extends State<PerfilScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 16),
+
+              if (user?.rol.toUpperCase() == 'ADMINISTRADOR') ...[
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AdminReportesScreen()),
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.dark,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: const Icon(Icons.analytics_outlined, size: 20),
+                    label: const Text(
+                      'Reportes y Auditoría (Admin)',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
 
               // Tarjeta 4: Botón Cerrar Sesión (Borde rojo)
               SizedBox(

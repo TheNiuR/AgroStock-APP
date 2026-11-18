@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
+import '../../services/sync_service.dart';
 import '../insumos/insumos_screen.dart';
 import '../perfil/perfil_screen.dart';
 import '../sync/sync_queue_screen.dart';
@@ -16,11 +19,32 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late int _currentIndex;
+  StreamSubscription<ConnectivityResult>? _connectivitySub;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((result) async {
+      if (result != ConnectivityResult.none) {
+        final res = await SyncService.instance.sincronizarColaPendiente();
+        await SyncService.instance.sincronizarCatalogoDesdeApi();
+        if (mounted && res.totalProcesados > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Conexión recuperada: ${res.mensaje}'),
+              backgroundColor: AppColors.primary,
+            ),
+          );
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _connectivitySub?.cancel();
+    super.dispose();
   }
 
   void _onTabTapped(int index) {
