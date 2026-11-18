@@ -16,7 +16,7 @@ dependencies:
 
   # Red y Comunicación con FastAPI
   http: ^1.2.0
-  connectivity_plus: ^5.0.2
+  connectivity_plus: ^6.1.0
 
   # Utilidades e Idempotencia
   uuid: ^4.3.3

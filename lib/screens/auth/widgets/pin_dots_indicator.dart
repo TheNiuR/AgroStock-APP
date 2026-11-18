@@ -23,7 +23,7 @@ class PinDotsIndicator extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.parseBorder(Border.all(color: AppColors.border, width: 1.2)),
+        border: Border.all(color: AppColors.border, width: 1.2),
         boxShadow: const [
           BoxShadow(
             color: Color(0x0A000000),
