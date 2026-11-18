@@ -1,0 +1,47 @@
+class InsumoModel {
+  final String id;
+  final String codigo;
+  final String nombre;
+  final String categoria;
+  final String descripcion;
+  final double stockActual;
+  final String unidadMedida;
+  final bool requiresDiio; // Trazabilidad sanitaria de aretes DIIO
+
+  InsumoModel({
+    required this.id,
+    required this.codigo,
+    required this.nombre,
+    required this.categoria,
+    required this.descripcion,
+    required this.stockActual,
+    required this.unidadMedida,
+    this.requiresDiio = false,
+  });
+
+  factory InsumoModel.fromMap(Map<String, dynamic> map) {
+    return InsumoModel(
+      id: map['id']?.toString() ?? '',
+      codigo: map['codigo'] ?? '',
+      nombre: map['nombre'] ?? '',
+      categoria: map['categoria'] ?? '',
+      descripcion: map['descripcion'] ?? '',
+      stockActual: (map['stock_actual'] ?? map['stockActual'] ?? 0).toDouble(),
+      unidadMedida: map['unidad_medida'] ?? map['unidadMedida'] ?? 'kg',
+      requiresDiio: (map['requires_diio'] ?? map['requiresDiio'] ?? 0) == 1,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'codigo': codigo,
+      'nombre': nombre,
+      'categoria': categoria,
+      'descripcion': descripcion,
+      'stock_actual': stockActual,
+      'unidad_medida': unidadMedida,
+      'requires_diio': requiresDiio ? 1 : 0,
+    };
+  }
+}
