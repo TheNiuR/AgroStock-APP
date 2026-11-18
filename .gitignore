@@ -13,6 +13,7 @@ build/
 .idea/libraries/
 .idea/modules.xml
 .idea/workspace.xml
+.idea/doNotAskNotifications.xml
 
 # Sistema Operativo
 .DS_Store

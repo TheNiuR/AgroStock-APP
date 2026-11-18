@@ -20,26 +20,59 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late int _currentIndex;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  bool _isSyncing = false;
+  bool _wasOffline = false;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
-    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) async {
+    _verificarConectividadInicial();
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       final isConnected = results.any((r) => r != ConnectivityResult.none);
-      if (isConnected) {
-        final res = await SyncService.instance.sincronizarColaPendiente();
-        await SyncService.instance.sincronizarCatalogoDesdeApi();
-        if (mounted && res.totalProcesados > 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Conexión recuperada: ${res.mensaje}'),
-              backgroundColor: AppColors.primary,
-            ),
-          );
-        }
+      if (!isConnected) {
+        _wasOffline = true;
+        return;
+      }
+
+      if (_wasOffline) {
+        _wasOffline = false;
+        _ejecutarSincronizacion(isRecovery: true);
       }
     });
+  }
+
+  Future<void> _verificarConectividadInicial() async {
+    final results = await Connectivity().checkConnectivity();
+    if (!mounted) return;
+    final isConnected = results.any((r) => r != ConnectivityResult.none);
+    if (isConnected) {
+      await _ejecutarSincronizacion(isRecovery: false);
+    } else {
+      _wasOffline = true;
+    }
+  }
+
+  Future<void> _ejecutarSincronizacion({bool isRecovery = false}) async {
+    if (_isSyncing) return;
+    _isSyncing = true;
+    try {
+      final res = await SyncService.instance.sincronizarColaPendiente();
+      await SyncService.instance.sincronizarCatalogoDesdeApi();
+      if (mounted && res.totalProcesados > 0) {
+        final prefix = isRecovery ? 'Conexión recuperada' : 'Sincronización';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$prefix: ${res.mensaje}'),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error durante sincronización automática: $e');
+    } finally {
+      _isSyncing = false;
+    }
   }
 
   @override
