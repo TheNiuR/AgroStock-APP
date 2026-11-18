@@ -19,14 +19,15 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late int _currentIndex;
-  StreamSubscription<ConnectivityResult>? _connectivitySub;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
-    _connectivitySub = Connectivity().onConnectivityChanged.listen((result) async {
-      if (result != ConnectivityResult.none) {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) async {
+      final isConnected = results.any((r) => r != ConnectivityResult.none);
+      if (isConnected) {
         final res = await SyncService.instance.sincronizarColaPendiente();
         await SyncService.instance.sincronizarCatalogoDesdeApi();
         if (mounted && res.totalProcesados > 0) {
