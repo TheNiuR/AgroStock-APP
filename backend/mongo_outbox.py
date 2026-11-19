@@ -67,12 +67,12 @@ def get_mongo_collection() -> SyncEventsCollection | None:
         col = db["sync_events"]
         col.create_index([("id_transaccion_local", ASCENDING)], unique=True)
         return col
-    except PyMongoError:
+    except PyMongoError as exc:
         # Nunca registrar MONGODB_URI ni credenciales en logs (DOC-03 / DOC-06)
-        logger.warning("MongoDB no disponible; eventos permanecerán en sync_outbox.")
+        logger.warning("MongoDB no disponible (%s); eventos permanecerán en sync_outbox.", type(exc).__name__)
         return None
-    except Exception:
-        logger.warning("Error inicializando cliente MongoDB; eventos permanecerán en sync_outbox.")
+    except Exception as exc:
+        logger.warning("Error inicializando cliente MongoDB (%s); eventos permanecerán en sync_outbox.", type(exc).__name__)
         return None
 
 
