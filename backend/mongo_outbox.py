@@ -60,8 +60,8 @@ def get_mongo_collection() -> SyncEventsCollection | None:
     try:
         client = MongoClient(
             settings.MONGODB_URI,
-            serverSelectionTimeoutMS=2500,
-            connectTimeoutMS=2500,
+            serverSelectionTimeoutMS=8000,
+            connectTimeoutMS=8000,
         )
         db = client[settings.MONGODB_DB]
         col = db["sync_events"]
