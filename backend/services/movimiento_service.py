@@ -89,6 +89,7 @@ async def procesar_movimiento_transaccional(
         )
 
     requiere_diio = bool(producto.categoria.exige_trazabilidad)
+    stock_disponible = float(producto.stock_actual)
 
     # 4. Verificar permiso sanitario y DIIO si la categoría exige trazabilidad
     animal_id: str | None = None
@@ -153,7 +154,7 @@ async def procesar_movimiento_transaccional(
         if upd_res.rowcount == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Stock insuficiente. Stock actual: {producto.stock_actual}, solicitado: {item.cantidad}",
+                detail=f"Stock insuficiente. Stock actual: {stock_disponible}, solicitado: {item.cantidad}",
             )
     elif tipo_op == "INGRESO":
         upd = (
