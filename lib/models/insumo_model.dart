@@ -7,6 +7,7 @@ class InsumoModel {
   final double stockActual;
   final String unidadMedida;
   final bool requiresDiio; // Trazabilidad sanitaria de aretes DIIO
+  final String bodega; // Bodega física de almacenamiento
 
   InsumoModel({
     required this.id,
@@ -17,6 +18,7 @@ class InsumoModel {
     required this.stockActual,
     required this.unidadMedida,
     this.requiresDiio = false,
+    this.bodega = 'Bodega Central Moncopulli',
   });
 
   factory InsumoModel.fromMap(Map<String, dynamic> map) {
@@ -29,6 +31,7 @@ class InsumoModel {
       stockActual: (map['stock_actual'] ?? map['stockActual'] ?? 0).toDouble(),
       unidadMedida: map['unidad_medida'] ?? map['unidadMedida'] ?? 'kg',
       requiresDiio: (map['requires_diio'] ?? map['requiresDiio'] ?? 0) == 1,
+      bodega: map['bodega'] ?? 'Bodega Central Moncopulli',
     );
   }
 
@@ -42,6 +45,7 @@ class InsumoModel {
       'stock_actual': stockActual,
       'unidad_medida': unidadMedida,
       'requires_diio': requiresDiio ? 1 : 0,
+      'bodega': bodega,
     };
   }
 }

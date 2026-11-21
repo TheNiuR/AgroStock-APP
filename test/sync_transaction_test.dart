@@ -45,6 +45,18 @@ void main() {
 
       expect(insumo.requiresDiio, true);
       expect(insumo.stockActual, 40.0);
+      expect(insumo.bodega, 'Bodega Central Moncopulli');
+
+      final insumoConBodega = InsumoModel.fromMap({
+        'id': '4',
+        'codigo': 'INS-004',
+        'nombre': 'Detergente Alcalino CIP',
+        'categoria': 'Higiene y Sala',
+        'stock_actual': 80.0,
+        'unidad_medida': 'L',
+        'bodega': 'Bodega de Higiene y Sala',
+      });
+      expect(insumoConBodega.bodega, 'Bodega de Higiene y Sala');
     });
   });
 }

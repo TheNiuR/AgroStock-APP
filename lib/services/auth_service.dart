@@ -94,16 +94,45 @@ class AuthService {
       return user;
     }
 
-    // Usuario demo de contingencia si no hay internet ni datos previos
-    if (cleanRut.startsWith('14821903') && pin == '123456') {
-      final offlineUser = UserModel(
-        rut: '14.821.903-K',
-        nombre: 'Operario Moncopulli (Offline)',
-        rol: 'OPERARIO',
-        token: null,
-      );
-      _currentUser = offlineUser;
-      return offlineUser;
+    // Usuarios de contingencia si no hay internet ni base previa
+    if (pin == '123456') {
+      if (cleanRut.startsWith('15111222')) {
+        final admin = UserModel(
+          rut: '15.111.222-3',
+          nombre: 'Administrador General AgroStock',
+          rol: 'ADMINISTRADOR',
+          token: null,
+        );
+        _currentUser = admin;
+        return admin;
+      } else if (cleanRut.startsWith('16222333')) {
+        final asistente = UserModel(
+          rut: '16.222.333-4',
+          nombre: 'Asistente de Bodega',
+          rol: 'ASISTENTE_BODEGA',
+          token: null,
+        );
+        _currentUser = asistente;
+        return asistente;
+      } else if (cleanRut.startsWith('17333444')) {
+        final opSanitario = UserModel(
+          rut: '17.333.444-5',
+          nombre: 'Operario Sanitario Moncopulli',
+          rol: 'OPERARIO_SANITARIO',
+          token: null,
+        );
+        _currentUser = opSanitario;
+        return opSanitario;
+      } else if (cleanRut.startsWith('14821903')) {
+        final offlineUser = UserModel(
+          rut: '14.821.903-K',
+          nombre: 'Operario Moncopulli (Offline)',
+          rol: 'OPERARIO',
+          token: null,
+        );
+        _currentUser = offlineUser;
+        return offlineUser;
+      }
     }
 
     throw Exception('Credenciales incorrectas o PIN de 6 dígitos no válido.');

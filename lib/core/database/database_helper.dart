@@ -21,7 +21,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -31,6 +31,11 @@ class DatabaseHelper {
     if (oldVersion < 2) {
       await db.execute('ALTER TABLE usuarios ADD COLUMN refresh_token TEXT');
       await db.execute('ALTER TABLE sync_queue ADD COLUMN documento_referencia TEXT');
+    }
+    if (oldVersion < 3) {
+      try {
+        await db.execute("ALTER TABLE insumos ADD COLUMN bodega TEXT NOT NULL DEFAULT 'Bodega Central Moncopulli'");
+      } catch (_) {}
     }
   }
 
@@ -58,7 +63,8 @@ class DatabaseHelper {
         descripcion TEXT,
         stock_actual REAL NOT NULL CHECK(stock_actual >= 0),
         unidad_medida TEXT NOT NULL,
-        requires_diio INTEGER NOT NULL DEFAULT 0
+        requires_diio INTEGER NOT NULL DEFAULT 0,
+        bodega TEXT NOT NULL DEFAULT 'Bodega Central Moncopulli'
       )
     ''');
 
@@ -92,92 +98,112 @@ class DatabaseHelper {
       InsumoModel(
         id: '1',
         codigo: 'INS-001',
-        nombre: 'Urea Granulada',
+        nombre: 'Urea Granulada 46% N',
         categoria: 'Fertilizante',
-        descripcion: 'Fertilizante nitrogenado de alta pureza (46% N), ideal para el crecimiento de praderas y cultivos.',
+        descripcion: 'Fertilizante nitrogenado para aplicación estratégica post-pastoreo en praderas.',
         stockActual: 120.0,
         unidadMedida: 'kg',
         requiresDiio: false,
+        bodega: 'Bodega de Fertilizantes',
       ),
       InsumoModel(
         id: '2',
         codigo: 'INS-002',
-        nombre: 'Glifosato',
+        nombre: 'Glifosato 480 SL',
         categoria: 'Herbicida',
-        descripcion: 'Herbicida sistémico no selectivo para control total de malezas previas a siembra.',
+        descripcion: 'Herbicida sistémico no selectivo para cero labranza y regeneración.',
         stockActual: 45.0,
         unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Fitosanitarios',
       ),
       InsumoModel(
         id: '3',
         codigo: 'INS-003',
-        nombre: 'Fosfato Diamónico',
+        nombre: 'Fosfato Diamónico (DAP)',
         categoria: 'Fertilizante',
-        descripcion: 'Fuente concentrada de fósforo y nitrógeno para fertilización de siembra.',
+        descripcion: 'Fertilización de establecimiento para praderas y forrajeras.',
         stockActual: 200.0,
         unidadMedida: 'kg',
         requiresDiio: false,
+        bodega: 'Bodega de Fertilizantes',
       ),
       InsumoModel(
         id: '4',
         codigo: 'INS-004',
-        nombre: 'Atrazina',
-        categoria: 'Herbicida',
-        descripcion: 'Herbicida selectivo para control de malezas en cultivo de maíz forrajero.',
-        stockActual: 28.0,
+        nombre: 'Detergente Alcalino Clorado CIP',
+        categoria: 'Higiene y Sala',
+        descripcion: 'Remoción de grasas y proteínas en circuito cerrado y estanque de frío.',
+        stockActual: 80.0,
         unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Higiene y Sala',
       ),
       InsumoModel(
         id: '5',
         codigo: 'INS-005',
-        nombre: 'Sulfato de Amonio',
-        categoria: 'Fertilizante',
-        descripcion: 'Fertilizante con aporte de nitrógeno amoniacal y azufre disponible.',
-        stockActual: 150.0,
-        unidadMedida: 'kg',
+        nombre: 'Detergente Ácido Desincrustante CIP',
+        categoria: 'Higiene y Sala',
+        descripcion: 'Eliminación de piedra de leche y depósitos minerales en tuberías de ordeña.',
+        stockActual: 50.0,
+        unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Higiene y Sala',
       ),
       InsumoModel(
         id: '6',
         codigo: 'INS-006',
-        nombre: '2,4-D',
-        categoria: 'Herbicida',
-        descripcion: 'Herbicida hormonal selectivo para malezas de hoja ancha en pasturas.',
+        nombre: 'Sellador de Pezón Post-Dipping (Yodo)',
+        categoria: 'Higiene y Sala',
+        descripcion: 'Sellador barrera con emolientes para prevención de mastitis post-ordeña.',
         stockActual: 60.0,
         unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Higiene y Sala',
       ),
       InsumoModel(
         id: '7',
         codigo: 'INS-007',
-        nombre: 'Cloruro de Potasio',
-        categoria: 'Fertilizante',
-        descripcion: 'Aporte de potasio soluble para vigor de pastoreo en lechería.',
-        stockActual: 300.0,
-        unidadMedida: 'kg',
-        requiresDiio: false,
-      ),
-      InsumoModel(
-        id: '8',
-        codigo: 'INS-008',
-        nombre: 'Mancozeb',
-        categoria: 'Fungicida',
-        descripcion: 'Fungicida protector de amplio espectro para prevención de hongos foliares.',
-        stockActual: 75.0,
-        unidadMedida: 'kg',
-        requiresDiio: false,
-      ),
-      InsumoModel(
-        id: '9',
-        codigo: 'INS-009',
         nombre: 'Cefalexina Lactancia (Mastitis)',
         categoria: 'Sanitario Animal',
         descripcion: 'Antibiótico intramamario para control de mastitis clínica. Requiere DIIO obligatorio.',
         stockActual: 40.0,
         unidadMedida: 'dosis',
         requiresDiio: true,
+        bodega: 'Bodega Sanitaria y Medicamentos',
+      ),
+      InsumoModel(
+        id: '8',
+        codigo: 'INS-008',
+        nombre: 'Cloxacilina Benzatina (Terapia de Secado)',
+        categoria: 'Sanitario Animal',
+        descripcion: 'Antibiótico intramamario para vacas preñadas al cese de ordeña. Exige DIIO.',
+        stockActual: 60.0,
+        unidadMedida: 'dosis',
+        requiresDiio: true,
+        bodega: 'Bodega Sanitaria y Medicamentos',
+      ),
+      InsumoModel(
+        id: '9',
+        codigo: 'INS-009',
+        nombre: 'Sales Minerales Magnesianas Alta Producción',
+        categoria: 'Nutrición Animal',
+        descripcion: 'Previene la hipomagnesemia (tetania de pastoreo) en vacas lecheras.',
+        stockActual: 500.0,
+        unidadMedida: 'kg',
+        requiresDiio: false,
+        bodega: 'Bodega de Nutrición Animal',
+      ),
+      InsumoModel(
+        id: '10',
+        codigo: 'INS-010',
+        nombre: 'Aretes SAG Oficiales DIIO con RFID',
+        categoria: 'Identificación y SAG',
+        descripcion: 'Identificador individual oficial tipo botón/paleta con chip transpondedor HDX.',
+        stockActual: 150.0,
+        unidadMedida: 'unidades',
+        requiresDiio: true,
+        bodega: 'Bodega de Repuestos y SAG',
       ),
     ];
 
@@ -185,15 +211,45 @@ class DatabaseHelper {
       await db.insert('insumos', insumo.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
     }
 
-    // Usuario demo precargado
-    await db.insert('usuarios', {
-      'rut': '14.821.903-K',
-      'nombre': 'Operario Agrícola Moncopulli',
-      'rol': 'Operario de Campo',
-      'pin_hash': '123456', // En producción se almacena con hash Argon2id/Bcrypt
-      'token': null,
-      'isGuest': 0,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    // Usuarios precargados con sus roles correspondientes
+    final usuariosBase = [
+      {
+        'rut': '14.821.903-K',
+        'nombre': 'Operario Agrícola Moncopulli',
+        'rol': 'OPERARIO',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+      },
+      {
+        'rut': '15.111.222-3',
+        'nombre': 'Administrador General AgroStock',
+        'rol': 'ADMINISTRADOR',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+      },
+      {
+        'rut': '16.222.333-4',
+        'nombre': 'Asistente de Bodega Moncopulli',
+        'rol': 'ASISTENTE_BODEGA',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+      },
+      {
+        'rut': '17.333.444-5',
+        'nombre': 'Operario Sanitario Moncopulli',
+        'rol': 'OPERARIO_SANITARIO',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+      },
+    ];
+
+    for (var u in usuariosBase) {
+      await db.insert('usuarios', u, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
   }
 
   // --- Operaciones de Insumos ---
@@ -263,9 +319,18 @@ class DatabaseHelper {
     final db = await instance.database;
     final result = await db.query(
       'sync_queue',
-      where: 'sync_status = ?',
-      whereArgs: ['PENDIENTE'],
+      where: "sync_status IN ('PENDIENTE', 'ERROR')",
       orderBy: 'fecha_local ASC',
+    );
+    return result.map((e) => SyncTransactionModel.fromMap(e)).toList();
+  }
+
+  Future<List<SyncTransactionModel>> getTransaccionesConError() async {
+    final db = await instance.database;
+    final result = await db.query(
+      'sync_queue',
+      where: "sync_status = 'ERROR'",
+      orderBy: 'fecha_local DESC',
     );
     return result.map((e) => SyncTransactionModel.fromMap(e)).toList();
   }

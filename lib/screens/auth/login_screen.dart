@@ -236,7 +236,36 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
 
-                  const SizedBox(height: 16),
+                  // Selector rápido de credenciales de prueba oficiales
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      ActionChip(
+                        avatar: const Icon(Icons.agriculture, size: 16, color: AppColors.primary),
+                        label: const Text('Operario', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        backgroundColor: _rutController.text == '14.821.903-K' ? const Color(0xFFE8F5E9) : Colors.white,
+                        onPressed: () {
+                          setState(() {
+                            _rutController.text = '14.821.903-K';
+                            _pin = '';
+                          });
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      ActionChip(
+                        avatar: const Icon(Icons.admin_panel_settings, size: 16, color: AppColors.dark),
+                        label: const Text('Administrador', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        backgroundColor: _rutController.text == '15.111.222-3' ? const Color(0xFFE8F5E9) : Colors.white,
+                        onPressed: () {
+                          setState(() {
+                            _rutController.text = '15.111.222-3';
+                            _pin = '';
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
 
                   // Teclado Numérico Diseñado para Guantes de Terreno
                   NumericKeypad(

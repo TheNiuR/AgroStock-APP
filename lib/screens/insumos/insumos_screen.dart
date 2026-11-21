@@ -48,7 +48,15 @@ class _InsumosScreenState extends State<InsumosScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final categories = ['Todos', 'Fertilizante', 'Herbicida', 'Fungicida', 'Sanitario Animal'];
+    final categories = [
+      'Todos',
+      'Fertilizante',
+      'Herbicida',
+      'Higiene y Sala',
+      'Sanitario Animal',
+      'Nutrición Animal',
+      'Identificación y SAG',
+    ];
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -205,10 +213,11 @@ class _InsumosScreenState extends State<InsumosScreen> {
           ),
         ),
         subtitle: Text(
-          '${item.codigo} • ${item.categoria}',
+          '${item.codigo} • ${item.categoria}\n📍 ${item.bodega}',
           style: const TextStyle(
-            fontSize: 12,
+            fontSize: 11,
             color: AppColors.textSecondary,
+            height: 1.3,
           ),
         ),
         trailing: Row(
