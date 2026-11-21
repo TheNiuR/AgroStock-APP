@@ -236,30 +236,53 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
 
-                  // Selector rápido de credenciales de prueba oficiales
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  // Selector rápido de credenciales de los 4 perfiles oficiales
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
                       ActionChip(
-                        avatar: const Icon(Icons.agriculture, size: 16, color: AppColors.primary),
-                        label: const Text('Operario', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        avatar: const Icon(Icons.agriculture, size: 14, color: AppColors.primary),
+                        label: const Text('Operario', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                         backgroundColor: _rutController.text == '14.821.903-K' ? const Color(0xFFE8F5E9) : Colors.white,
                         onPressed: () {
                           setState(() {
                             _rutController.text = '14.821.903-K';
-                            _pin = '';
+                            _pin = '123456';
                           });
                         },
                       ),
-                      const SizedBox(width: 8),
                       ActionChip(
-                        avatar: const Icon(Icons.admin_panel_settings, size: 16, color: AppColors.dark),
-                        label: const Text('Administrador', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        avatar: const Icon(Icons.admin_panel_settings, size: 14, color: AppColors.dark),
+                        label: const Text('Admin', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                         backgroundColor: _rutController.text == '15.111.222-3' ? const Color(0xFFE8F5E9) : Colors.white,
                         onPressed: () {
                           setState(() {
                             _rutController.text = '15.111.222-3';
-                            _pin = '';
+                            _pin = '123456';
+                          });
+                        },
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.warehouse, size: 14, color: Color(0xFF2563EB)),
+                        label: const Text('Asistente', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                        backgroundColor: _rutController.text == '16.222.333-4' ? const Color(0xFFE8F5E9) : Colors.white,
+                        onPressed: () {
+                          setState(() {
+                            _rutController.text = '16.222.333-4';
+                            _pin = '123456';
+                          });
+                        },
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.medical_services, size: 14, color: Color(0xFFD97706)),
+                        label: const Text('Sanitario DIIO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                        backgroundColor: _rutController.text == '17.333.444-5' ? const Color(0xFFE8F5E9) : Colors.white,
+                        onPressed: () {
+                          setState(() {
+                            _rutController.text = '17.333.444-5';
+                            _pin = '123456';
                           });
                         },
                       ),
