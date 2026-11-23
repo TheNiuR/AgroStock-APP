@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/constants/app_colors.dart';
+import '../../services/auth_service.dart';
 import '../../services/sync_service.dart';
+import '../admin/admin_home_screen.dart';
+import '../admin/admin_reportes_screen.dart';
 import '../insumos/insumos_screen.dart';
 import '../perfil/perfil_screen.dart';
 import '../sync/sync_queue_screen.dart';
@@ -73,10 +76,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = AuthService.instance.currentUser?.rol.toUpperCase() == 'ADMINISTRADOR';
     final screens = [
-      HomeScreen(onTabChange: _onTabTapped),
+      isAdmin ? AdminHomeScreen(onTabChange: _onTabTapped) : HomeScreen(onTabChange: _onTabTapped),
       const InsumosScreen(),
       const SyncQueueScreen(),
+      if (isAdmin) const AdminReportesScreen(),
       const PerfilScreen(),
     ];
 
@@ -108,7 +113,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               _buildNavItem(0, Icons.home_outlined, Icons.home, 'Inicio'),
               _buildNavItem(1, Icons.eco_outlined, Icons.eco, 'Insumos'),
               _buildNavItem(2, Icons.receipt_long_outlined, Icons.receipt_long, 'Movimientos'),
-              _buildNavItem(3, Icons.person_outline, Icons.person, 'Perfil'),
+              if (isAdmin) _buildNavItem(3, Icons.admin_panel_settings_outlined, Icons.admin_panel_settings, 'Admin'),
+              _buildNavItem(isAdmin ? 4 : 3, Icons.person_outline, Icons.person, 'Perfil'),
             ],
           ),
         ),

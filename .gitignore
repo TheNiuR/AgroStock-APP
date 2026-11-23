@@ -9,10 +9,21 @@ build/
 
 # Android Studio / IntelliJ
 *.iml
+.idea/
 .idea/caches/
 .idea/libraries/
 .idea/modules.xml
 .idea/workspace.xml
+android/.idea/
+android/app/.idea/
+android/.gradle/
+android/app/.gradle/
+android/local.properties
+android/app/local.properties
+android/gradle/gradle-daemon-jvm.properties
+
+# Editor local settings
+.vscode/
 
 # Sistema Operativo
 .DS_Store

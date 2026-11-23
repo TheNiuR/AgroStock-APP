@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:sqflite/sqflite.dart';
 import '../core/constants/api_constants.dart';
 import '../core/database/database_helper.dart';
 import '../models/user_model.dart';
@@ -53,20 +52,7 @@ class AuthService {
         _currentUser = user;
 
         // Guardar sesión en SQLite para permitir accesos posteriores sin conexión
-        final db = await DatabaseHelper.instance.database;
-        await db.insert(
-          'usuarios',
-          {
-            'rut': user.rut,
-            'nombre': user.nombre,
-            'rol': user.rol,
-            'pin_hash': pin,
-            'token': user.token,
-            'refresh_token': user.refreshToken,
-            'isGuest': 0,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        await DatabaseHelper.instance.saveUser(user, pin);
 
         return user;
       } else if (response.statusCode == 401 || response.statusCode == 429) {
@@ -81,15 +67,9 @@ class AuthService {
     }
 
     // Autenticación Offline-First desde la base de datos local SQLite
-    final db = await DatabaseHelper.instance.database;
-    final results = await db.query(
-      'usuarios',
-      where: 'REPLACE(REPLACE(rut, ".", ""), "-", "") = ? AND pin_hash = ?',
-      whereArgs: [cleanRut, pin],
-    );
-
-    if (results.isNotEmpty) {
-      final user = UserModel.fromMap(results.first);
+    final localUser = await DatabaseHelper.instance.findUser(cleanRut, pin);
+    if (localUser != null) {
+      final user = localUser;
       _currentUser = user;
       return user;
     }
@@ -126,13 +106,7 @@ class AuthService {
         final data = jsonDecode(response.body);
         final updated = UserModel.fromJson(data);
         _currentUser = updated;
-        final db = await DatabaseHelper.instance.database;
-        await db.update(
-          'usuarios',
-          {'token': updated.token, 'refresh_token': updated.refreshToken},
-          where: 'rut = ?',
-          whereArgs: [updated.rut],
-        );
+        await DatabaseHelper.instance.updateUserTokens(updated);
         return true;
       }
     } catch (_) {}

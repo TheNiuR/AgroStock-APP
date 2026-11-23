@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:sqflite/sqflite.dart';
 import '../core/constants/api_constants.dart';
 import '../core/database/database_helper.dart';
 import '../models/insumo_model.dart';
@@ -120,7 +119,6 @@ class SyncService {
 
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
-        final db = await DatabaseHelper.instance.database;
         for (var item in list) {
           final insumo = InsumoModel(
             id: item['id'].toString(),
@@ -132,11 +130,7 @@ class SyncService {
             unidadMedida: item['unidad_medida'] ?? 'kg',
             requiresDiio: item['requires_diio'] == true,
           );
-          await db.insert(
-            'insumos',
-            insumo.toMap(),
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
+          await DatabaseHelper.instance.upsertInsumo(insumo);
         }
         return true;
       }

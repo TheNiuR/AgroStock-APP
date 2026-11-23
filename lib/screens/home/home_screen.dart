@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../models/sync_transaction_model.dart';
@@ -89,7 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: _pendingCount > 0 ? AppColors.offlineLight : const Color(0xFFE8F5E9),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: _pendingCount > 0 ? AppColors.offline.withOpacity(0.4) : const Color(0xFFA5D6A7),
+                        color: _pendingCount > 0 ? AppColors.offline.withValues(alpha: 0.4) : const Color(0xFFA5D6A7),
                       ),
                     ),
                     child: Row(
@@ -250,7 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.15),
+                color: Colors.white.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(icon, color: Colors.white, size: 28),
@@ -273,7 +273,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     subtitle,
                     style: TextStyle(
                       fontSize: 12,
-                      color: Colors.white.withOpacity(0.85),
+                      color: Colors.white.withValues(alpha: 0.85),
                     ),
                   ),
                 ],

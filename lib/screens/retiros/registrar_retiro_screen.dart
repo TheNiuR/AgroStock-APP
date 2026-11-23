@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../models/insumo_model.dart';
@@ -8,8 +8,9 @@ import 'retiro_success_screen.dart';
 
 class RegistrarRetiroScreen extends StatefulWidget {
   final InsumoModel? preselectedInsumo;
+  final String initialOperation;
 
-  const RegistrarRetiroScreen({super.key, this.preselectedInsumo});
+  const RegistrarRetiroScreen({super.key, this.preselectedInsumo, this.initialOperation = 'EGRESO'});
 
   @override
   State<RegistrarRetiroScreen> createState() => _RegistrarRetiroScreenState();
@@ -40,6 +41,11 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
   @override
   void initState() {
     super.initState();
+    _tipoOperacion = widget.initialOperation;
+    if (_tipoOperacion == 'INGRESO') {
+      _cantidadController.text = '1';
+      _observacionController.text = 'Ingreso de inventario.';
+    }
     _loadInsumos();
     _cantidadController.addListener(_validateQuantity);
   }
@@ -77,6 +83,17 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
     setState(() {
       _isQuantityExceeded = _tipoOperacion == 'EGRESO' && entered > _selectedInsumo!.stockActual;
     });
+  }
+
+  void _changeQuantity(double delta) {
+    final current = double.tryParse(_cantidadController.text.replaceAll(',', '.')) ?? 0;
+    final next = (current + delta).clamp(0, double.infinity);
+    _cantidadController.text = next.toStringAsFixed(next % 1 == 0 ? 0 : 2);
+    _cantidadController.selection = TextSelection.collapsed(
+      offset: _cantidadController.text.length,
+    );
+    _validateQuantity();
+    setState(() {});
   }
 
   Future<void> _confirmarRetiro() async {
@@ -200,9 +217,9 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
           icon: const Icon(Icons.arrow_back, color: AppColors.dark),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text(
-          'Registrar retiro de insumos',
-          style: TextStyle(
+        title: Text(
+          _tipoOperacion == 'INGRESO' ? 'Agregar inventario' : 'Registrar retiro de insumos',
+          style: const TextStyle(
             fontSize: 19,
             fontWeight: FontWeight.w800,
             color: AppColors.dark,
@@ -257,7 +274,7 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Disponibilidad: ${_selectedInsumo!.stockActual} ${_selectedInsumo!.unidadMedida}',
+                              'Hay ${_selectedInsumo!.stockActual} ${_selectedInsumo!.unidadMedida}',
                               style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -283,7 +300,7 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                   children: [
                     Expanded(
                       child: ChoiceChip(
-                        label: const Text('Retiro (Egreso)'),
+                        label: const Text('Retirar'),
                         selected: _tipoOperacion == 'EGRESO',
                         onSelected: (_) {
                           setState(() {
@@ -343,6 +360,12 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                         ),
                       ),
                     ),
+                    IconButton(
+                      onPressed: () => _changeQuantity(-1),
+                      icon: const Icon(Icons.remove_circle_outline),
+                      color: AppColors.primary,
+                      tooltip: 'Restar',
+                    ),
                     Text(
                       _selectedInsumo?.unidadMedida ?? 'kg',
                       style: const TextStyle(
@@ -350,6 +373,12 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                         fontWeight: FontWeight.w700,
                         color: AppColors.textSecondary,
                       ),
+                    ),
+                    IconButton(
+                      onPressed: () => _changeQuantity(1),
+                      icon: const Icon(Icons.add_circle_outline),
+                      color: AppColors.primary,
+                      tooltip: 'Sumar',
                     ),
                   ],
                 ),
@@ -563,9 +592,9 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
                                 height: 20,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
-                            : const Text(
-                                'Confirmar retiro',
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                            : Text(
+                                _tipoOperacion == 'INGRESO' ? 'Guardar ingreso' : 'Confirmar retiro',
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                               ),
                       ),
                     ),

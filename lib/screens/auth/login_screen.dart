@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/constants/app_colors.dart';
 import '../../services/auth_service.dart';
 import '../home/main_navigation_screen.dart';
@@ -215,7 +215,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: BoxDecoration(
                         color: AppColors.errorLight,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppColors.error.withOpacity(0.3)),
+                        border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
                       ),
                       child: Row(
                         children: [
@@ -348,7 +348,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         'Base local SQLite cifrada • AgroStock v2.4',
                         style: TextStyle(
                           fontSize: 11,
-                          color: AppColors.textMuted.withOpacity(0.85),
+                          color: AppColors.textMuted.withValues(alpha: 0.85),
                           fontWeight: FontWeight.w500,
                         ),
                       ),
