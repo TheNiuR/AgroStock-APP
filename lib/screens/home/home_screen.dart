@@ -3,6 +3,8 @@ import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../models/sync_transaction_model.dart';
 import '../../services/auth_service.dart';
+import '../admin/admin_ingreso_insumo_screen.dart';
+import '../admin/admin_reportes_screen.dart';
 import '../auth/widgets/agrostock_logo.dart';
 import '../retiros/registrar_retiro_screen.dart';
 
@@ -144,29 +146,63 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // 3 Tarjetas Principales de Acción
+                // Tarjetas Principales según Rol
+                final rol = (user?.rol ?? '').toUpperCase();
+                final isAdmin = rol == 'ADMINISTRADOR';
+                final isAsistente = rol == 'ASISTENTE_BODEGA';
+
+                if (isAdmin || isAsistente) ...[
+                  // Acción de Ingreso para Admin / Asistente
+                  _buildActionCard(
+                    icon: Icons.add_business_outlined,
+                    title: 'Recepción de Insumos',
+                    subtitle: 'Ingresar mercadería con guía o factura',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AdminIngresoInsumoScreen()),
+                      ).then((_) => _loadData());
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
                 _buildActionCard(
                   icon: Icons.inventory_2_outlined,
                   title: 'Insumos',
-                  subtitle: 'Ver y gestionar insumos',
+                  subtitle: 'Ver catálogo y consultar stock',
                   onTap: () => widget.onTabChange(1),
                 ),
                 const SizedBox(height: 12),
                 _buildActionCard(
                   icon: Icons.shopping_cart_outlined,
                   title: 'Retiros',
-                  subtitle: 'Registrar y consultar retiros',
+                  subtitle: 'Registrar egreso para potrero o ganado',
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const RegistrarRetiroScreen()),
                     ).then((_) => _loadData());
                   },
                 ),
+
+                if (isAdmin) ...[
+                  const SizedBox(height: 12),
+                  _buildActionCard(
+                    icon: Icons.analytics_outlined,
+                    title: 'Control y Auditoría',
+                    subtitle: 'Reportes de stock mínimo y bitácora',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AdminReportesScreen()),
+                      );
+                    },
+                  ),
+                ],
+
                 const SizedBox(height: 12),
                 _buildActionCard(
                   icon: Icons.description_outlined,
                   title: 'Historial',
-                  subtitle: 'Movimientos y operaciones',
+                  subtitle: 'Movimientos y operaciones locales',
                   onTap: () => widget.onTabChange(2),
                 ),
                 const SizedBox(height: 24),

@@ -295,6 +295,7 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> with SingleTickerProv
       itemBuilder: (context, index) {
         final tx = _historial[index];
         final isCompletado = tx.syncStatus == 'SINCRONIZADO';
+        final isError = tx.syncStatus == 'ERROR';
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -302,7 +303,10 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> with SingleTickerProv
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
+            border: Border.all(
+              color: isError ? AppColors.error : AppColors.border,
+              width: isError ? 1.5 : 1.0,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -333,6 +337,17 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> with SingleTickerProv
                 tx.observacion.isNotEmpty ? tx.observacion : 'Sin observaciones',
                 style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
               ),
+              if (isError && tx.errorMensaje != null && tx.errorMensaje!.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Rechazo servidor: ${tx.errorMensaje}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.error,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -344,15 +359,27 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> with SingleTickerProv
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: isCompletado ? AppColors.successLight : AppColors.offlineLight,
+                      color: isCompletado
+                          ? AppColors.successLight
+                          : isError
+                              ? const Color(0xFFFEE2E2)
+                              : AppColors.offlineLight,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      isCompletado ? 'Completado' : 'Pendiente',
+                      isCompletado
+                          ? 'Completado'
+                          : isError
+                              ? 'Rechazado'
+                              : 'Pendiente',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: isCompletado ? AppColors.success : const Color(0xFF92400E),
+                        color: isCompletado
+                            ? AppColors.success
+                            : isError
+                                ? AppColors.error
+                                : const Color(0xFF92400E),
                       ),
                     ),
                   ),

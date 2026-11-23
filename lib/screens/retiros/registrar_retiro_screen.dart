@@ -20,8 +20,8 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
   List<InsumoModel> _insumos = [];
   InsumoModel? _selectedInsumo;
   String _tipoOperacion = 'EGRESO';
-  final TextEditingController _cantidadController = TextEditingController(text: '50');
-  final TextEditingController _observacionController = TextEditingController(text: 'Retiro para aplicación en lote 3.');
+  final TextEditingController _cantidadController = TextEditingController();
+  final TextEditingController _observacionController = TextEditingController();
   final TextEditingController _diioController = TextEditingController();
   final TextEditingController _documentoController = TextEditingController();
 

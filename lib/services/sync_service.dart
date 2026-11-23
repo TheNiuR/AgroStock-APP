@@ -129,6 +129,7 @@ class SyncService {
             stockActual: (item['stock_actual'] ?? 0).toDouble(),
             unidadMedida: item['unidad_medida'] ?? 'kg',
             requiresDiio: item['requires_diio'] == true,
+            bodega: item['bodega'] ?? 'Bodega Central Moncopulli',
           );
           await DatabaseHelper.instance.upsertInsumo(insumo);
         }
