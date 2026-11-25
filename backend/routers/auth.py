@@ -86,6 +86,7 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
                 mirror_user_and_audit(
                     usuario_payload=serialize_usuario(user),
                     auditoria_payload=serialize_auditoria(fail_audit),
+                    rol_nombre=user.rol.nombre_rol,
                 )
             )
         raise HTTPException(
@@ -121,6 +122,7 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             mirror_user_and_audit(
                 usuario_payload=serialize_usuario(user),
                 auditoria_payload=serialize_auditoria(ok_audit),
+                rol_nombre=user.rol.nombre_rol,
             )
         )
 

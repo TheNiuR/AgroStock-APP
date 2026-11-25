@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -24,6 +25,9 @@ from backend.models import (
 
 logger = logging.getLogger("agrostock.supabase")
 
+_MISSING_COL_RE = re.compile(r"Could not find the '([^']+)' column")
+_UNSUPPORTED_COLS: dict[str, set[str]] = {}
+
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
@@ -41,10 +45,46 @@ def _build_headers(settings) -> dict[str, str]:
         "Content-Type": "application/json",
         "Prefer": "resolution=merge-duplicates,return=minimal",
     }
-    # Los tokens JWT clásicos de Supabase (anon/service_role) requieren Authorization: Bearer
     if key.startswith("eyJ"):
         headers["Authorization"] = f"Bearer {key}"
     return headers
+
+
+def _strip_unsupported_columns(table: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    excluded = _UNSUPPORTED_COLS.get(table)
+    if not excluded:
+        return [dict(r) for r in rows]
+    return [{k: v for k, v in r.items() if k not in excluded} for r in rows]
+
+
+async def supabase_fetch_map(
+    table: str,
+    key_col: str,
+    val_col: str,
+) -> dict[Any, Any]:
+    """Obtiene un diccionario {row[key_col]: row[val_col]} desde una tabla de Supabase."""
+    settings = get_settings()
+    if not settings.SUPABASE_URL or not settings.SUPABASE_KEY:
+        return {}
+
+    base_url = settings.SUPABASE_URL.rstrip("/")
+    url = f"{base_url}/rest/v1/{table}"
+    headers = _build_headers(settings)
+    headers.pop("Prefer", None)
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                url,
+                params={"select": f"{key_col},{val_col}"},
+                headers=headers,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return {row[key_col]: row[val_col] for row in data if key_col in row and val_col in row}
+    except Exception:
+        pass
+    return {}
 
 
 async def supabase_upsert(
@@ -52,13 +92,17 @@ async def supabase_upsert(
     records: dict[str, Any] | list[dict[str, Any]],
     on_conflict: str,
 ) -> bool:
-    """Envía un upsert idempotente a la API REST (PostgREST) de Supabase."""
+    """
+    Envía un upsert idempotente a la API REST (PostgREST) de Supabase.
+    Si la tabla en Supabase no tiene alguna columna opcional (PGRST204),
+    la descarta automáticamente y reintenta.
+    """
     settings = get_settings()
     if not settings.SUPABASE_URL or not settings.SUPABASE_KEY:
         return False
 
-    payload = records if isinstance(records, list) else [records]
-    if not payload:
+    raw_payload = records if isinstance(records, list) else [records]
+    if not raw_payload:
         return True
 
     base_url = settings.SUPABASE_URL.rstrip("/")
@@ -66,22 +110,44 @@ async def supabase_upsert(
     headers = _build_headers(settings)
 
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(
-                url,
-                params={"on_conflict": on_conflict},
-                headers=headers,
-                json=payload,
-            )
-            if resp.status_code >= 400:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for _ in range(8):
+                payload = _strip_unsupported_columns(table, raw_payload)
+                resp = await client.post(
+                    url,
+                    params={"on_conflict": on_conflict},
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code < 400:
+                    return True
+
+                text = resp.text
+                match = _MISSING_COL_RE.search(text)
+                if resp.status_code == 400 and match:
+                    missing_col = match.group(1)
+                    _UNSUPPORTED_COLS.setdefault(table, set()).add(missing_col)
+                    logger.info(
+                        "Tabla '%s' en Supabase no tiene columna '%s'; omitiendo columna y reintentando.",
+                        table,
+                        missing_col,
+                    )
+                    continue
+
+                if resp.status_code == 409 and "23505" in text:
+                    # Conflicto en otra constraint UNIQUE (ej. nombre_rol o codigo_sku):
+                    # intentar fila por fila ignorando duplicados ya existentes
+                    await _upsert_row_by_row(client, url, headers, table, payload, on_conflict)
+                    return True
+
                 logger.warning(
                     "Supabase upsert en tabla '%s' devolvió HTTP %s: %s",
                     table,
                     resp.status_code,
-                    resp.text[:200],
+                    text[:250],
                 )
                 return False
-            return True
+            return False
     except Exception as exc:
         logger.warning(
             "No se pudo replicar hacia Supabase (%s): %s",
@@ -89,6 +155,43 @@ async def supabase_upsert(
             type(exc).__name__,
         )
         return False
+
+
+async def _upsert_row_by_row(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    table: str,
+    payload: list[dict[str, Any]],
+    on_conflict: str,
+) -> None:
+    for row in payload:
+        resp = await client.post(
+            url,
+            params={"on_conflict": on_conflict},
+            headers=headers,
+            json=[row],
+        )
+        if resp.status_code == 409 and "23505" in resp.text:
+            # Si la fila ya existe con distinto ID (por ejemplo nombre_rol o codigo_sku),
+            # hacer PATCH por la columna única natural
+            unique_fallbacks = {
+                "rol": "nombre_rol",
+                "categoria": "nombre_categoria",
+                "producto": "codigo_sku",
+                "usuario": "identificador",
+                "animal": "diio",
+                "proveedor": "identificador",
+            }
+            nat_col = unique_fallbacks.get(table)
+            if nat_col and nat_col in row:
+                patch_body = {k: v for k, v in row.items() if k != on_conflict}
+                await client.patch(
+                    url,
+                    params={nat_col: f"eq.{row[nat_col]}"},
+                    headers=headers,
+                    json=patch_body,
+                )
 
 
 def fire_and_forget_supabase(coro) -> None:
@@ -216,16 +319,30 @@ def serialize_outbox(o: SyncOutbox) -> dict[str, Any]:
     }
 
 
+async def _remap_rol_id_if_needed(usuario_payload: dict[str, Any], rol_nombre: str | None = None) -> dict[str, Any]:
+    payload = dict(usuario_payload)
+    if rol_nombre:
+        sb_roles = await supabase_fetch_map("rol", "nombre_rol", "id_rol")
+        if rol_nombre in sb_roles:
+            payload["id_rol"] = sb_roles[rol_nombre]
+    return payload
+
+
 async def mirror_movimiento_bundle(
     *,
     producto_payload: dict[str, Any],
     movimiento_payload: dict[str, Any],
     auditoria_payload: dict[str, Any],
     outbox_payload: dict[str, Any],
+    usuario_payload: dict[str, Any] | None = None,
+    rol_nombre: str | None = None,
 ) -> None:
-    """Replica producto actualizado, movimiento, auditoría y outbox hacia Supabase en orden."""
+    """Replica usuario (si se provee), producto actualizado, movimiento, auditoría y outbox hacia Supabase."""
     if not is_supabase_enabled():
         return
+    if usuario_payload is not None:
+        u_pay = await _remap_rol_id_if_needed(usuario_payload, rol_nombre)
+        await supabase_upsert("usuario", u_pay, "id_usuario")
     await supabase_upsert("producto", producto_payload, "id_producto")
     await supabase_upsert("movimiento", movimiento_payload, "id_movimiento")
     await supabase_upsert("registro_auditoria", auditoria_payload, "id_auditoria")
@@ -236,11 +353,13 @@ async def mirror_user_and_audit(
     *,
     usuario_payload: dict[str, Any],
     auditoria_payload: dict[str, Any],
+    rol_nombre: str | None = None,
 ) -> None:
     """Replica usuario y registro de auditoría hacia Supabase en orden de clave foránea."""
     if not is_supabase_enabled():
         return
-    await supabase_upsert("usuario", usuario_payload, "id_usuario")
+    u_pay = await _remap_rol_id_if_needed(usuario_payload, rol_nombre)
+    await supabase_upsert("usuario", u_pay, "id_usuario")
     await supabase_upsert("registro_auditoria", auditoria_payload, "id_auditoria")
 
 
@@ -259,7 +378,7 @@ async def mirror_product_and_audit(
 async def sync_all_to_supabase(db: AsyncSession | None = None) -> dict[str, int]:
     """
     Sincroniza todas las tablas de PostgreSQL principal (Railway) hacia Supabase
-    respetando el orden de claves foráneas.
+    respetando el orden de claves foráneas y mapeando IDs de catálogos si difieren.
     """
     if not is_supabase_enabled():
         return {}
@@ -274,26 +393,112 @@ async def sync_all_to_supabase(db: AsyncSession | None = None) -> dict[str, int]
 async def _sync_all_with_session(db: AsyncSession) -> dict[str, int]:
     counts: dict[str, int] = {}
 
-    table_plan = [
-        ("rol", Rol, serialize_rol, "id_rol"),
-        ("usuario", Usuario, serialize_usuario, "id_usuario"),
-        ("bodega", Bodega, serialize_bodega, "id_bodega"),
-        ("categoria", Categoria, serialize_categoria, "id_categoria"),
-        ("producto", Producto, serialize_producto, "id_producto"),
-        ("animal", Animal, serialize_animal, "id_animal"),
-        ("proveedor", Proveedor, serialize_proveedor, "id_proveedor"),
-        ("movimiento", Movimiento, serialize_movimiento, "id_movimiento"),
-        ("registro_auditoria", RegistroAuditoria, serialize_auditoria, "id_auditoria"),
-        ("sync_outbox", SyncOutbox, serialize_outbox, "id_evento"),
-    ]
+    # 1. Roles
+    roles = (await db.execute(select(Rol))).scalars().all()
+    local_rol_id_to_name = {r.id_rol: r.nombre_rol for r in roles}
+    if roles:
+        await supabase_upsert("rol", [serialize_rol(r) for r in roles], "id_rol")
+    sb_rol_name_to_id = await supabase_fetch_map("rol", "nombre_rol", "id_rol")
+    counts["rol"] = len(roles)
 
-    for table_name, model_cls, serializer, conflict_col in table_plan:
-        rows = (await db.execute(select(model_cls))).scalars().all()
-        payloads = [serializer(r) for r in rows]
-        if payloads:
-            ok = await supabase_upsert(table_name, payloads, conflict_col)
-            counts[table_name] = len(payloads) if ok else 0
-        else:
-            counts[table_name] = 0
+    # 2. Usuarios (ajustando id_rol al que exista en Supabase si nombre_rol ya tenía otro id_rol)
+    usuarios = (await db.execute(select(Usuario))).scalars().all()
+    u_payloads = []
+    for u in usuarios:
+        up = serialize_usuario(u)
+        rname = local_rol_id_to_name.get(u.id_rol)
+        if rname and rname in sb_rol_name_to_id:
+            up["id_rol"] = sb_rol_name_to_id[rname]
+        u_payloads.append(up)
+    if u_payloads:
+        ok = await supabase_upsert("usuario", u_payloads, "id_usuario")
+        counts["usuario"] = len(u_payloads) if ok else 0
+    else:
+        counts["usuario"] = 0
+
+    # 3. Bodegas y Categorías
+    bodegas = (await db.execute(select(Bodega))).scalars().all()
+    local_bod_id_to_name = {b.id_bodega: b.nombre_ubicacion for b in bodegas}
+    if bodegas:
+        await supabase_upsert("bodega", [serialize_bodega(b) for b in bodegas], "id_bodega")
+    sb_bod_name_to_id = await supabase_fetch_map("bodega", "nombre_ubicacion", "id_bodega")
+    counts["bodega"] = len(bodegas)
+
+    categorias = (await db.execute(select(Categoria))).scalars().all()
+    local_cat_id_to_name = {c.id_categoria: c.nombre_categoria for c in categorias}
+    if categorias:
+        await supabase_upsert("categoria", [serialize_categoria(c) for c in categorias], "id_categoria")
+    sb_cat_name_to_id = await supabase_fetch_map("categoria", "nombre_categoria", "id_categoria")
+    counts["categoria"] = len(categorias)
+
+    # 4. Productos
+    productos = (await db.execute(select(Producto))).scalars().all()
+    local_prod_id_to_sku = {p.id_producto: p.codigo_sku for p in productos}
+    p_payloads = []
+    for p in productos:
+        pp = serialize_producto(p)
+        bname = local_bod_id_to_name.get(p.id_bodega)
+        cname = local_cat_id_to_name.get(p.id_categoria)
+        if bname and bname in sb_bod_name_to_id:
+            pp["id_bodega"] = sb_bod_name_to_id[bname]
+        if cname and cname in sb_cat_name_to_id:
+            pp["id_categoria"] = sb_cat_name_to_id[cname]
+        p_payloads.append(pp)
+    if p_payloads:
+        ok = await supabase_upsert("producto", p_payloads, "id_producto")
+        counts["producto"] = len(p_payloads) if ok else 0
+    else:
+        counts["producto"] = 0
+    sb_sku_to_prod_id = await supabase_fetch_map("producto", "codigo_sku", "id_producto")
+
+    # 5. Animales y Proveedores
+    animales = (await db.execute(select(Animal))).scalars().all()
+    if animales:
+        await supabase_upsert("animal", [serialize_animal(a) for a in animales], "id_animal")
+    counts["animal"] = len(animales)
+
+    proveedores = (await db.execute(select(Proveedor))).scalars().all()
+    if proveedores:
+        await supabase_upsert("proveedor", [serialize_proveedor(pr) for pr in proveedores], "id_proveedor")
+    counts["proveedor"] = len(proveedores)
+
+    # 6. Movimientos
+    movimientos = (await db.execute(select(Movimiento))).scalars().all()
+    m_payloads = []
+    for m in movimientos:
+        mp = serialize_movimiento(m)
+        sku = local_prod_id_to_sku.get(m.id_producto)
+        if sku and sku in sb_sku_to_prod_id:
+            mp["id_producto"] = sb_sku_to_prod_id[sku]
+        m_payloads.append(mp)
+    if m_payloads:
+        ok = await supabase_upsert("movimiento", m_payloads, "id_movimiento")
+        counts["movimiento"] = len(m_payloads) if ok else 0
+    else:
+        counts["movimiento"] = 0
+
+    # 7. Registro de Auditoría
+    auditorias = (await db.execute(select(RegistroAuditoria))).scalars().all()
+    if auditorias:
+        ok = await supabase_upsert(
+            "registro_auditoria",
+            [serialize_auditoria(a) for a in auditorias],
+            "id_auditoria",
+        )
+        counts["registro_auditoria"] = len(auditorias) if ok else 0
+    else:
+        counts["registro_auditoria"] = 0
+
+    # 8. Sync Outbox
+    outboxes = (await db.execute(select(SyncOutbox))).scalars().all()
+    if outboxes:
+        ok = await supabase_upsert(
+            "sync_outbox",
+            [serialize_outbox(o) for o in outboxes],
+            "id_evento",
+        )
+        counts["sync_outbox"] = len(outboxes) if ok else 0
+    else:
+        counts["sync_outbox"] = 0
 
     return counts

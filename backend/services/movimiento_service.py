@@ -24,6 +24,7 @@ from backend.supabase_mirror import (
     serialize_movimiento,
     serialize_outbox,
     serialize_producto,
+    serialize_usuario,
 )
 
 
@@ -241,6 +242,8 @@ async def procesar_movimiento_transaccional(
                 movimiento_payload=serialize_movimiento(mov),
                 auditoria_payload=serialize_auditoria(audit),
                 outbox_payload=serialize_outbox(outbox),
+                usuario_payload=serialize_usuario(user),
+                rol_nombre=role_name,
             )
         )
 
