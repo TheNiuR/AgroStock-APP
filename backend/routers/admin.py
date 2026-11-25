@@ -8,6 +8,14 @@ from backend.database import get_db
 from backend.models import Producto, RegistroAuditoria, Rol, Usuario
 from backend.schemas import UsuarioCreate, UsuarioUpdate
 from backend.security import Permission, hash_pin, normalize_rut, require_permission
+from backend.supabase_mirror import (
+    fire_and_forget_supabase,
+    is_supabase_enabled,
+    mirror_user_and_audit,
+    serialize_auditoria,
+    serialize_usuario,
+    sync_all_to_supabase,
+)
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Administración y Reportes"])
 
@@ -61,16 +69,23 @@ async def crear_usuario(
     db.add(nuevo)
     await db.flush()
 
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="CREAR_USUARIO",
-            entidad="usuario",
-            id_entidad=nuevo.id_usuario,
-            detalle={"rol": req.nombre_rol},
-        )
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="CREAR_USUARIO",
+        entidad="usuario",
+        id_entidad=nuevo.id_usuario,
+        detalle={"rol": req.nombre_rol},
     )
+    db.add(audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(nuevo),
+                auditoria_payload=serialize_auditoria(audit),
+            )
+        )
     return {
         "id_usuario": nuevo.id_usuario,
         "identificador": nuevo.identificador,
@@ -108,16 +123,23 @@ async def actualizar_usuario(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rol inválido.")
         objetivo.id_rol = rol.id_rol
 
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="ACTUALIZAR_USUARIO",
-            entidad="usuario",
-            id_entidad=objetivo.id_usuario,
-            detalle={"activo": objetivo.activo},
-        )
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="ACTUALIZAR_USUARIO",
+        entidad="usuario",
+        id_entidad=objetivo.id_usuario,
+        detalle={"activo": objetivo.activo},
     )
+    db.add(audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(objetivo),
+                auditoria_payload=serialize_auditoria(audit),
+            )
+        )
     return {"id_usuario": objetivo.id_usuario, "activo": objetivo.activo}
 
 
@@ -178,4 +200,17 @@ async def reporte_stock(
         "total_productos": len(items),
         "alertas_bajo_stock": sum(1 for i in items if i["alerta_bajo_stock"]),
         "items": items,
+    }
+
+
+@router.post("/sync-supabase")
+async def sincronizar_supabase_manual(
+    user: Usuario = Depends(require_permission(Permission.CONSULTAR_BITACORA_GLOBAL)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Sincroniza manualmente todas las tablas de PostgreSQL (Railway) hacia Supabase."""
+    counts = await sync_all_to_supabase(db)
+    return {
+        "status": "ok" if counts else "disabled",
+        "tablas_sincronizadas": counts,
     }

@@ -36,6 +36,15 @@ class Settings:
         self.MONGODB_URI: str | None = os.getenv("MONGODB_URI")
         self.MONGODB_DB: str = os.getenv("MONGODB_DB", "agrostock_auditoria")
 
+        # Supabase Mirror (opcional: replica automáticamente los datos hacia Supabase REST API)
+        self.SUPABASE_URL: str | None = os.getenv("SUPABASE_URL")
+        self.SUPABASE_KEY: str | None = (
+            os.getenv("SUPABASE_SECRET_KEY")
+            or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+            or os.getenv("SUPABASE_PUBLISHABLE_KEY")
+            or os.getenv("SUPABASE_KEY")
+        )
+
         # CORS: restringido en producción, abierto en dev local
         raw_origins = os.getenv("CORS_ORIGINS", "*")
         self.CORS_ORIGINS: list[str] = [

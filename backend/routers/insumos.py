@@ -7,6 +7,13 @@ from backend.database import get_db
 from backend.models import Animal, Bodega, Categoria, Producto, RegistroAuditoria, Usuario
 from backend.schemas import InsumoOut, ProductoCreate, ProductoUpdate
 from backend.security import Permission, get_current_user, require_permission
+from backend.supabase_mirror import (
+    fire_and_forget_supabase,
+    is_supabase_enabled,
+    mirror_product_and_audit,
+    serialize_auditoria,
+    serialize_producto,
+)
 
 router = APIRouter(tags=["Catálogo y Trazabilidad"])
 
@@ -105,16 +112,23 @@ async def crear_producto(
     db.add(prod)
     await db.flush()
 
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="CREAR_PRODUCTO",
-            entidad="producto",
-            id_entidad=str(prod.id_producto),
-            detalle={"sku": prod.codigo_sku},
-        )
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="CREAR_PRODUCTO",
+        entidad="producto",
+        id_entidad=str(prod.id_producto),
+        detalle={"sku": prod.codigo_sku},
     )
+    db.add(audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_product_and_audit(
+                producto_payload=serialize_producto(prod),
+                auditoria_payload=serialize_auditoria(audit),
+            )
+        )
 
     stmt = (
         select(Producto)
@@ -152,16 +166,23 @@ async def actualizar_producto(
     if req.activo is not None:
         prod.activo = req.activo
 
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="ACTUALIZAR_PRODUCTO",
-            entidad="producto",
-            id_entidad=str(prod.id_producto),
-            detalle={"stock_minimo": prod.stock_minimo, "activo": prod.activo},
-        )
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="ACTUALIZAR_PRODUCTO",
+        entidad="producto",
+        id_entidad=str(prod.id_producto),
+        detalle={"stock_minimo": prod.stock_minimo, "activo": prod.activo},
     )
+    db.add(audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_product_and_audit(
+                producto_payload=serialize_producto(prod),
+                auditoria_payload=serialize_auditoria(audit),
+            )
+        )
     return _to_insumo_out(prod)
 
 

@@ -24,6 +24,7 @@ def get_engine() -> AsyncEngine:
             settings.DATABASE_URL,
             echo=False,
             future=True,
+            pool_pre_ping=True,
             connect_args=connect_args,
         )
     return _engine

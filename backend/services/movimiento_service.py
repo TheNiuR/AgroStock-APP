@@ -16,6 +16,15 @@ from backend.models import (
 from backend.mongo_outbox import build_event_document
 from backend.schemas import MovimientoItemIn
 from backend.security import Permission, has_permission
+from backend.supabase_mirror import (
+    fire_and_forget_supabase,
+    is_supabase_enabled,
+    mirror_movimiento_bundle,
+    serialize_auditoria,
+    serialize_movimiento,
+    serialize_outbox,
+    serialize_producto,
+)
 
 
 async def procesar_movimiento_transaccional(
@@ -223,6 +232,17 @@ async def procesar_movimiento_transaccional(
     db.add(outbox)
 
     await db.commit()
+
+    if is_supabase_enabled():
+        await db.refresh(producto)
+        fire_and_forget_supabase(
+            mirror_movimiento_bundle(
+                producto_payload=serialize_producto(producto),
+                movimiento_payload=serialize_movimiento(mov),
+                auditoria_payload=serialize_auditoria(audit),
+                outbox_payload=serialize_outbox(outbox),
+            )
+        )
 
     return {
         "estado": "PROCESADO",

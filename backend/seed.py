@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database import Base, get_engine, get_session_maker
 from backend.models import Animal, Bodega, Categoria, Producto, Proveedor, Rol, Usuario
 from backend.security import RoleName, hash_pin, normalize_rut
+from backend.supabase_mirror import fire_and_forget_supabase, is_supabase_enabled, sync_all_to_supabase
 
 
 async def init_db_and_seed() -> None:
@@ -14,6 +15,9 @@ async def init_db_and_seed() -> None:
     session_maker = get_session_maker()
     async with session_maker() as db:
         await seed_initial_data(db)
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(sync_all_to_supabase())
 
 
 async def seed_initial_data(db: AsyncSession) -> None:
