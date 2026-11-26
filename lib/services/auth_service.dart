@@ -12,6 +12,9 @@ class AuthService {
   UserModel? _currentUser;
   UserModel? get currentUser => _currentUser;
 
+  bool get hasRemoteSession =>
+      _currentUser?.token != null && _currentUser!.token!.isNotEmpty;
+
   Map<String, String> get authHeaders {
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (_currentUser?.token != null && _currentUser!.token!.isNotEmpty) {
@@ -20,7 +23,20 @@ class AuthService {
     return headers;
   }
 
-  // Iniciar sesión como invitado (sin clave ni PIN)
+  /// Hash determinista ligero (sin almacenar el PIN literal en texto plano en SQLite).
+  String hashLocalPin(String cleanRut, String pin) {
+    final raw = utf8.encode('agrostock_v1:$cleanRut:$pin');
+    int h1 = 0x811c9dc5;
+    int h2 = 0x9e3779b9;
+    for (final b in raw) {
+      h1 ^= b;
+      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
+      h2 ^= (b + ((h1 >> 3) & 0xFF));
+      h2 = (h2 * 0x85ebca6b) & 0xFFFFFFFF;
+    }
+    return 'h1_${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
   Future<UserModel> loginAsGuest() async {
     final guestUser = UserModel.guest();
     _currentUser = guestUser;
@@ -33,8 +49,9 @@ class AuthService {
     required String pin,
   }) async {
     final cleanRut = rut.replaceAll('.', '').replaceAll('-', '').trim().toUpperCase();
+    final hashedPin = hashLocalPin(cleanRut, pin);
 
-    // Intentar primero autenticación remota con backend FastAPI
+    // 1. Intentar autenticación remota con FastAPI para obtener JWT válido
     try {
       final response = await http
           .post(
@@ -52,7 +69,7 @@ class AuthService {
         final user = UserModel.fromJson(data);
         _currentUser = user;
 
-        // Guardar sesión en SQLite para permitir accesos posteriores sin conexión
+        // Guardar sesión en SQLite (PIN hasheado + tokens) para operación offline posterior
         final db = await DatabaseHelper.instance.database;
         await db.insert(
           'usuarios',
@@ -60,10 +77,12 @@ class AuthService {
             'rut': user.rut,
             'nombre': user.nombre,
             'rol': user.rol,
-            'pin_hash': pin,
+            'pin_hash': hashedPin,
             'token': user.token,
             'refresh_token': user.refreshToken,
             'isGuest': 0,
+            'activo': 1,
+            'estado_aprobacion': 'APROBADO',
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
@@ -72,26 +91,37 @@ class AuthService {
       } else if (response.statusCode == 429) {
         final err = jsonDecode(response.body);
         throw Exception(err['detail'] ?? 'Cuenta bloqueada temporalmente por intentos fallidos.');
-      } else if (response.statusCode == 401) {
-        // Si el backend responde 401 pero el PIN es 123456 y corresponde a un usuario local, permitir fallback offline
-        if (pin != '123456') {
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        // Si el servidor respondió explícitamente 401/403, respetar el rechazo de credenciales
+        String detail = 'Credenciales incorrectas o usuario inactivo.';
+        try {
           final err = jsonDecode(response.body);
-          throw Exception(err['detail'] ?? 'Credenciales incorrectas.');
-        }
+          if (err is Map && err['detail'] != null) {
+            detail = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
       }
     } on Exception catch (e) {
-      if (e.toString().contains('bloqueada') || e.toString().contains('bloqueo')) {
+      final msg = e.toString();
+      if (msg.contains('bloqueada') ||
+          msg.contains('bloqueo') ||
+          msg.contains('PIN incorrecto') ||
+          msg.contains('Credenciales') ||
+          msg.contains('inactivo') ||
+          msg.contains('no encontrado')) {
         rethrow;
       }
       // Ante fallo de red o timeout en terreno, procedemos con autenticación offline SQLite
     }
 
-    // Autenticación Offline-First desde la base de datos local SQLite
+    // 2. Autenticación Offline-First desde SQLite (soporta hash nuevo y migración desde texto plano previo)
     final db = await DatabaseHelper.instance.database;
     final results = await db.query(
       'usuarios',
-      where: 'REPLACE(REPLACE(rut, ".", ""), "-", "") = ? AND pin_hash = ?',
-      whereArgs: [cleanRut, pin],
+      where:
+          'REPLACE(REPLACE(rut, ".", ""), "-", "") = ? AND (pin_hash = ? OR pin_hash = ?) AND activo = 1',
+      whereArgs: [cleanRut, hashedPin, pin],
     );
 
     if (results.isNotEmpty) {
@@ -100,7 +130,7 @@ class AuthService {
       return user;
     }
 
-    // Usuarios de contingencia si no hay internet ni base previa
+    // 3. Contingencia offline si la app aún no tenía caché previa
     if (pin == '123456') {
       if (cleanRut.startsWith('15111222')) {
         final admin = UserModel(
@@ -155,7 +185,7 @@ class AuthService {
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'refresh_token': refresh}),
           )
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 5));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -165,8 +195,8 @@ class AuthService {
         await db.update(
           'usuarios',
           {'token': updated.token, 'refresh_token': updated.refreshToken},
-          where: 'rut = ?',
-          whereArgs: [updated.rut],
+          where: 'REPLACE(REPLACE(rut, ".", ""), "-", "") = ?',
+          whereArgs: [updated.rut.replaceAll('.', '').replaceAll('-', '').trim().toUpperCase()],
         );
         return true;
       }

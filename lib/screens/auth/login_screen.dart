@@ -264,40 +264,48 @@ class _LoginScreenState extends State<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: BorderRadius.circular(12),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: AppColors.primary,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(Icons.eco_outlined, color: Colors.white, size: 23),
                             ),
-                            child: const Icon(Icons.eco_outlined, color: Colors.white, size: 23),
-                          ),
-                          const SizedBox(width: 10),
-                          const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'AgroStock',
-                                style: TextStyle(
-                                  fontSize: 21,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                  letterSpacing: -0.3,
-                                ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'AgroStock',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.textPrimary,
+                                      letterSpacing: -0.3,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Bodega Lechería Moncopulli',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.metadataStyle,
+                                  ),
+                                ],
                               ),
-                              Text(
-                                'Bodega Lechería Moncopulli',
-                                style: AppTheme.metadataStyle,
-                              ),
-                            ],
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       const AgroNetworkPill(),
                     ],
                   ),
@@ -355,14 +363,18 @@ class _LoginScreenState extends State<LoginScreen> {
                               color: rutValido ? AppColors.emerald : AppColors.textSecondary,
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              rutValido
-                                  ? 'RUT válido (módulo 11)'
-                                  : 'Formato RUT chileno (cálculo módulo 11)',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: rutValido ? AppColors.success : AppColors.textSecondary,
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Text(
+                                rutValido
+                                    ? 'RUT válido (módulo 11)'
+                                    : 'Formato RUT chileno (cálculo módulo 11)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: rutValido ? AppColors.success : AppColors.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -413,14 +425,16 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Teclado Numérico 3x4 ergonómico (áreas táctiles >= 50dp)
-                  GridView.count(
-                    crossAxisCount: 3,
+                  // Teclado Numérico 3x4 ergonómico (altura mínima garantizada 52dp en todo viewport)
+                  GridView(
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisExtent: 52,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                    ),
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    childAspectRatio: 2.1,
                     children: [
                       for (final d in ['1', '2', '3', '4', '5', '6', '7', '8', '9'])
                         _buildKeyButton(d),

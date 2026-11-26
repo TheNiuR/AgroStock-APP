@@ -35,6 +35,7 @@ class _InsumosScreenState extends State<InsumosScreen> {
   String _searchQuery = '';
   String _selectedCategory = 'Todos';
   bool _onlyAlerts = false;
+  bool _isSyncingRemote = false;
 
   @override
   void initState() {
@@ -62,11 +63,15 @@ class _InsumosScreenState extends State<InsumosScreen> {
     }
   }
 
+  /// Patrón Cache-Then-Network: pinta SQLite inmediatamente (<30ms) y refresca desde FastAPI en segundo plano.
   Future<void> _loadInsumos({bool syncRemote = false}) async {
-    if (syncRemote) {
-      await SyncService.instance.sincronizarCatalogoDesdeApi();
-    }
     await _loadLocalInsumos();
+    if (syncRemote) {
+      if (mounted) setState(() => _isSyncingRemote = true);
+      await SyncService.instance.sincronizarCatalogoDesdeApi();
+      await _loadLocalInsumos();
+      if (mounted) setState(() => _isSyncingRemote = false);
+    }
   }
 
   void _applyFilters() {
@@ -155,7 +160,7 @@ class _InsumosScreenState extends State<InsumosScreen> {
               title: 'Inventario',
               subtitle: activeBodega == 'Todas'
                   ? '${_filteredInsumos.length} insumos · Todas las bodegas'
-                  : '${_filteredInsumos.length} insumos · ${activeBodega.replaceAll("Bodega ", "")}',
+                  : '${_filteredInsumos.length} insumos · ${formatBodegaShort(activeBodega)}',
               onSyncPillTap: widget.onOpenSyncTab,
               trailingActions: [
                 if (isAdmin)
@@ -170,6 +175,12 @@ class _InsumosScreenState extends State<InsumosScreen> {
                   ),
               ],
             ),
+            if (_isSyncingRemote)
+              const LinearProgressIndicator(
+                minHeight: 2.5,
+                color: AppColors.emerald,
+                backgroundColor: AppColors.successLight,
+              ),
 
             // Barra superior fija: Buscador instantáneo + Botón escáner QR/barras
             Padding(
@@ -340,7 +351,7 @@ class _InsumosScreenState extends State<InsumosScreen> {
     final metaParts = <String>[
       if (item.presentacion != null && item.presentacion!.isNotEmpty) item.presentacion!,
       item.codigo,
-      item.bodega.replaceAll('Bodega ', ''),
+      formatBodegaShort(item.bodega),
     ];
 
     return Container(

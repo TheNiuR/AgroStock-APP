@@ -35,9 +35,23 @@ void main() {
       final payload = tx.toApiPayload();
       expect(payload['client_transaction_id'], tx.clientUuid);
       expect(payload['insumo_id'], '9');
+      expect(payload['insumo_codigo'], 'INS-009');
       expect(payload['tipo_movimiento'], 'EGRESO');
       expect(payload['diio'], 'CL-123456789');
       expect(payload['observacion'], 'Clínica / Manga');
+
+      // Verificar normalización DIIO con espacios -> CL-XXXXXXXXX (P0-03)
+      final txSpacedDiio = SyncTransactionModel(
+        insumoId: '9',
+        insumoCodigo: 'INS-009',
+        insumoNombre: 'Cefalexina',
+        tipoMovimiento: 'EGRESO',
+        cantidad: 1.0,
+        unidadMedida: 'dosis',
+        diio: '152 034 871',
+        rutUsuario: '17.333.444-5',
+      );
+      expect(txSpacedDiio.toApiPayload()['diio'], 'CL-152034871');
 
       // Reconstrucción desde SQLite map mantiene UUID y campos v7
       final restored = SyncTransactionModel.fromMap(tx.toMap());

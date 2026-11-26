@@ -8,6 +8,7 @@ import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
 import '../../models/sync_transaction_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/sync_service.dart';
 import '../retiros/retiro_success_screen.dart';
 
 class AdminIngresoInsumoScreen extends StatefulWidget {
@@ -241,19 +242,48 @@ class _AdminIngresoInsumoScreenState extends State<AdminIngresoInsumoScreen> {
                     ElevatedButton(
                       onPressed: () async {
                         if (nombreCtrl.text.trim().isEmpty) return;
+                        final sMin = double.tryParse(stockMinCtrl.text) ?? 30;
+                        final remote = await SyncService.instance.crearProductoRemoto(
+                          codigoSku: codigoCtrl.text,
+                          nombre: nombreCtrl.text,
+                          categoria: categoria,
+                          descripcion: '',
+                          stockActual: 0,
+                          stockMinimo: sMin,
+                          unidadMedida: unidad,
+                          requiresDiio: requiresDiio,
+                          bodega: _selectedBodega,
+                        );
+                        final serverModel = remote.ok && remote.data is InsumoModel
+                            ? remote.data as InsumoModel
+                            : null;
                         final nuevo = await DatabaseHelper.instance.crearInsumoLocal(
-                          codigo: codigoCtrl.text,
+                          codigo: serverModel?.codigo ?? codigoCtrl.text,
                           nombre: nombreCtrl.text,
                           categoria: categoria,
                           descripcion: '',
                           stockInicial: 0,
-                          stockMinimo: double.tryParse(stockMinCtrl.text) ?? 30,
+                          stockMinimo: sMin,
                           unidadMedida: unidad,
                           requiresDiio: requiresDiio,
                           bodega: _selectedBodega,
                           presentacion: presCtrl.text,
+                          forcedId: serverModel?.id,
+                          synced: serverModel != null,
                         );
                         if (ctx.mounted) Navigator.of(ctx).pop(nuevo);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                serverModel != null
+                                    ? 'Producto creado y sincronizado (${nuevo.codigo}).'
+                                    : remote.message,
+                              ),
+                              backgroundColor: serverModel != null ? AppColors.emeraldDark : AppColors.warning,
+                            ),
+                          );
+                        }
                       },
                       child: const Text('Crear y seleccionar'),
                     ),
@@ -509,7 +539,7 @@ class _AdminIngresoInsumoScreenState extends State<AdminIngresoInsumoScreen> {
                                 items: _bodegas
                                     .map((b) => DropdownMenuItem(
                                           value: b,
-                                          child: Text(b.replaceAll('Bodega ', ''), overflow: TextOverflow.ellipsis),
+                                          child: Text(formatBodegaShort(b), overflow: TextOverflow.ellipsis),
                                         ))
                                     .toList(),
                                 onChanged: (val) {

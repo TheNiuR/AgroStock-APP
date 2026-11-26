@@ -23,7 +23,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 7,
+      version: 8,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -99,6 +99,17 @@ class DatabaseHelper {
         } catch (_) {}
       }
       await _enrichExistingCatalogWithFefo(db);
+    }
+    if (oldVersion < 8) {
+      // Migración v8: bandera `synced` en `insumos` para sincronizar productos creados offline (ej. Fardos)
+      // y reconciliar automáticamente sus movimientos en `sync_queue`.
+      try {
+        await db.execute('ALTER TABLE insumos ADD COLUMN synced INTEGER NOT NULL DEFAULT 1');
+      } catch (_) {}
+      // Marcar productos creados localmente (id > 12 o SKU personalizado no estándar) como pendientes de subir
+      try {
+        await db.execute("UPDATE insumos SET synced = 0 WHERE CAST(id AS INTEGER) > 12");
+      } catch (_) {}
     }
   }
 
@@ -192,7 +203,8 @@ class DatabaseHelper {
         presentacion TEXT,
         lote TEXT,
         fecha_vencimiento TEXT,
-        dias_resguardo_leche INTEGER NOT NULL DEFAULT 0
+        dias_resguardo_leche INTEGER NOT NULL DEFAULT 0,
+        synced INTEGER NOT NULL DEFAULT 1
       )
     ''');
 
@@ -334,58 +346,150 @@ class DatabaseHelper {
   }
 
   List<InsumoModel> _buildSeedInsumos() {
+    // IDs 1..9 alineados 1:1 con backend/seed.py (PostgreSQL/Supabase) + 10..13 catálogo de lechería Moncopulli
     return [
       InsumoModel(
         id: '1',
-        codigo: 'FER-0007',
-        nombre: 'Urea Granulada 46% N',
+        codigo: 'INS-001',
+        nombre: 'Urea Granulada',
         categoria: 'Fertilizante',
-        descripcion: 'Fertilizante nitrogenado para aplicación estratégica post-pastoreo en praderas.',
+        descripcion: 'Fertilizante nitrogenado de alta pureza (46% N).',
         stockActual: 120.0,
-        stockMinimo: 50.0,
+        stockMinimo: 20.0,
         unidadMedida: 'kg',
         requiresDiio: false,
-        bodega: 'Bodega de Fertilizantes',
+        bodega: 'Bodega Central Moncopulli',
         presentacion: 'Saco 25 kg',
         lote: 'URE-2608F',
         fechaVencimiento: null,
       ),
       InsumoModel(
         id: '2',
-        codigo: 'HER-0002',
-        nombre: 'Glifosato 480 SL',
+        codigo: 'INS-002',
+        nombre: 'Glifosato',
         categoria: 'Herbicida',
-        descripcion: 'Herbicida sistémico no selectivo para cero labranza y regeneración.',
+        descripcion: 'Herbicida sistémico no selectivo.',
         stockActual: 45.0,
-        stockMinimo: 50.0,
+        stockMinimo: 10.0,
         unidadMedida: 'L',
         requiresDiio: false,
-        bodega: 'Bodega de Fitosanitarios',
+        bodega: 'Bodega Central Moncopulli',
         presentacion: 'Bidón 20 L',
         lote: 'GLI-2705A',
         fechaVencimiento: _isoDateOffset(210),
       ),
       InsumoModel(
         id: '3',
-        codigo: 'FER-0003',
-        nombre: 'Fosfato Diamónico (DAP)',
+        codigo: 'INS-003',
+        nombre: 'Fosfato Diamónico',
         categoria: 'Fertilizante',
-        descripcion: 'Fertilización de establecimiento para praderas y forrajeras.',
+        descripcion: 'Fuente concentrada de fósforo y nitrógeno.',
         stockActual: 200.0,
-        stockMinimo: 60.0,
+        stockMinimo: 30.0,
         unidadMedida: 'kg',
         requiresDiio: false,
-        bodega: 'Bodega de Fertilizantes',
+        bodega: 'Bodega Central Moncopulli',
         presentacion: 'Saco 25 kg',
         lote: 'DAP-2607A',
         fechaVencimiento: null,
       ),
       InsumoModel(
         id: '4',
-        codigo: 'HIG-0004',
+        codigo: 'INS-004',
+        nombre: 'Atrazina',
+        categoria: 'Herbicida',
+        descripcion: 'Herbicida selectivo para cultivo de maíz forrajero.',
+        stockActual: 28.0,
+        stockMinimo: 10.0,
+        unidadMedida: 'L',
+        requiresDiio: false,
+        bodega: 'Bodega Central Moncopulli',
+        presentacion: 'Bidón 20 L',
+        lote: 'ATR-2701B',
+        fechaVencimiento: _isoDateOffset(135),
+      ),
+      InsumoModel(
+        id: '5',
+        codigo: 'INS-005',
+        nombre: 'Sulfato de Amonio',
+        categoria: 'Fertilizante',
+        descripcion: 'Fertilizante con aporte de nitrógeno amoniacal y azufre.',
+        stockActual: 150.0,
+        stockMinimo: 25.0,
+        unidadMedida: 'kg',
+        requiresDiio: false,
+        bodega: 'Bodega Central Moncopulli',
+        presentacion: 'Saco 25 kg',
+        lote: 'SUL-2609A',
+        fechaVencimiento: null,
+      ),
+      InsumoModel(
+        id: '6',
+        codigo: 'INS-006',
+        nombre: '2,4-D',
+        categoria: 'Herbicida',
+        descripcion: 'Herbicida hormonal selectivo para pasturas.',
+        stockActual: 60.0,
+        stockMinimo: 15.0,
+        unidadMedida: 'L',
+        requiresDiio: false,
+        bodega: 'Bodega Central Moncopulli',
+        presentacion: 'Bidón 20 L',
+        lote: 'HER-2702D',
+        fechaVencimiento: _isoDateOffset(115),
+      ),
+      InsumoModel(
+        id: '7',
+        codigo: 'INS-007',
+        nombre: 'Cloruro de Potasio',
+        categoria: 'Fertilizante',
+        descripcion: 'Aporte de potasio soluble para pastoreo.',
+        stockActual: 300.0,
+        stockMinimo: 40.0,
+        unidadMedida: 'kg',
+        requiresDiio: false,
+        bodega: 'Bodega Central Moncopulli',
+        presentacion: 'Saco 25 kg',
+        lote: 'POT-2610K',
+        fechaVencimiento: null,
+      ),
+      InsumoModel(
+        id: '8',
+        codigo: 'INS-008',
+        nombre: 'Mancozeb',
+        categoria: 'Fungicida',
+        descripcion: 'Fungicida protector de amplio espectro.',
+        stockActual: 75.0,
+        stockMinimo: 15.0,
+        unidadMedida: 'kg',
+        requiresDiio: false,
+        bodega: 'Bodega Central Moncopulli',
+        presentacion: 'Bolsa 5 kg',
+        lote: 'MAN-2703A',
+        fechaVencimiento: _isoDateOffset(165),
+      ),
+      InsumoModel(
+        id: '9',
+        codigo: 'INS-009',
+        nombre: 'Cefalexina Lactancia (Mastitis)',
+        categoria: 'Sanitario Animal',
+        descripcion: 'Antibiótico intramamario para control de mastitis clínica. Requiere DIIO obligatorio.',
+        stockActual: 40.0,
+        stockMinimo: 10.0,
+        unidadMedida: 'dosis',
+        requiresDiio: true,
+        bodega: 'Bodega Sanitaria y Medicamentos',
+        presentacion: 'Jeringa intramamaria 10 ml',
+        lote: 'CEF-2611A',
+        fechaVencimiento: _isoDateOffset(14),
+        diasResguardoLeche: 4,
+      ),
+      InsumoModel(
+        id: '10',
+        codigo: 'HIG-0010',
         nombre: 'Detergente Alcalino Clorado CIP',
         categoria: 'Higiene y Sala',
-        descripcion: 'Remoción de grasas y proteínas en circuito cerrado y estanque de frío.',
+        descripcion: 'Remoción de grasas y proteínas en circuito cerrado de ordeña.',
         stockActual: 80.0,
         stockMinimo: 30.0,
         unidadMedida: 'L',
@@ -393,14 +497,14 @@ class DatabaseHelper {
         bodega: 'Bodega de Higiene y Sala',
         presentacion: 'Bidón 20 L',
         lote: 'ALC-2702B',
-        fechaVencimiento: _isoDateOffset(135),
+        fechaVencimiento: _isoDateOffset(140),
       ),
       InsumoModel(
-        id: '5',
-        codigo: 'HIG-0005',
+        id: '11',
+        codigo: 'HIG-0011',
         nombre: 'Detergente Ácido Desincrustante CIP',
         categoria: 'Higiene y Sala',
-        descripcion: 'Eliminación de piedra de leche y depósitos minerales en tuberías de ordeña.',
+        descripcion: 'Eliminación de piedra de leche y depósitos minerales en tuberías.',
         stockActual: 25.0,
         stockMinimo: 30.0,
         unidadMedida: 'L',
@@ -411,58 +515,11 @@ class DatabaseHelper {
         fechaVencimiento: _isoDateOffset(24),
       ),
       InsumoModel(
-        id: '6',
-        codigo: 'HIG-0006',
-        nombre: 'Sellador de Pezón Post-Dipping (Yodo)',
-        categoria: 'Higiene y Sala',
-        descripcion: 'Sellador barrera con emolientes para prevención de mastitis post-ordeña.',
-        stockActual: 60.0,
-        stockMinimo: 25.0,
-        unidadMedida: 'L',
-        requiresDiio: false,
-        bodega: 'Bodega de Higiene y Sala',
-        presentacion: 'Bidón 20 L',
-        lote: 'YOD-2701D',
-        fechaVencimiento: _isoDateOffset(115),
-      ),
-      InsumoModel(
-        id: '7',
-        codigo: 'FAR-0007',
-        nombre: 'Cefalexina Lactancia (Mastitis)',
-        categoria: 'Sanitario Animal',
-        descripcion: 'Antibiótico intramamario para control de mastitis clínica. Requiere DIIO obligatorio.',
-        stockActual: 12.0,
-        stockMinimo: 25.0,
-        unidadMedida: 'dosis',
-        requiresDiio: true,
-        bodega: 'Bodega Sanitaria y Medicamentos',
-        presentacion: 'Jeringa intramamaria 10 ml',
-        lote: 'CEF-2611A',
-        fechaVencimiento: _isoDateOffset(14),
-        diasResguardoLeche: 4,
-      ),
-      InsumoModel(
-        id: '8',
-        codigo: 'FAR-0008',
-        nombre: 'Cloxacilina Benzatina (Terapia de Secado)',
-        categoria: 'Sanitario Animal',
-        descripcion: 'Antibiótico intramamario para vacas preñadas al cese de ordeña. Exige DIIO.',
-        stockActual: 60.0,
-        stockMinimo: 20.0,
-        unidadMedida: 'dosis',
-        requiresDiio: true,
-        bodega: 'Bodega Sanitaria y Medicamentos',
-        presentacion: 'Caja 24 jeringas 10 ml',
-        lote: 'CLO-2703A',
-        fechaVencimiento: _isoDateOffset(165),
-        diasResguardoLeche: 30,
-      ),
-      InsumoModel(
-        id: '9',
-        codigo: 'SAL-0003',
+        id: '12',
+        codigo: 'SAL-0012',
         nombre: 'Sales Minerales Magnesianas 25 kg',
         categoria: 'Nutrición Animal',
-        descripcion: 'Previene la hipomagnesemia (tetania de pastoreo) en vacas lecheras.',
+        descripcion: 'Previene hipomagnesemia en vacas lecheras.',
         stockActual: 500.0,
         stockMinimo: 100.0,
         unidadMedida: 'kg',
@@ -473,41 +530,11 @@ class DatabaseHelper {
         fechaVencimiento: _isoDateOffset(185),
       ),
       InsumoModel(
-        id: '10',
-        codigo: 'SAG-0010',
-        nombre: 'Aretes SAG Oficiales DIIO con RFID',
-        categoria: 'Identificación y SAG',
-        descripcion: 'Identificador individual oficial tipo botón/paleta con chip transpondedor HDX.',
-        stockActual: 150.0,
-        stockMinimo: 50.0,
-        unidadMedida: 'unidades',
-        requiresDiio: true,
-        bodega: 'Bodega de Repuestos y SAG',
-        presentacion: 'Pack 25 pares RFID',
-        lote: 'SAG-2026-01',
-        fechaVencimiento: null,
-      ),
-      InsumoModel(
-        id: '11',
-        codigo: 'NUT-0011',
-        nombre: 'Bolos Ruminales de Calcio y Magnesio',
-        categoria: 'Nutrición Animal',
-        descripcion: 'Suplemento mineral intraruminal de liberación sostenida para vacas recién paridas.',
-        stockActual: 40.0,
-        stockMinimo: 50.0,
-        unidadMedida: 'unidades',
-        requiresDiio: false,
-        bodega: 'Bodega Central Moncopulli',
-        presentacion: 'Caja 12 bolos',
-        lote: 'BOL-2612E',
-        fechaVencimiento: _isoDateOffset(19),
-      ),
-      InsumoModel(
-        id: '12',
-        codigo: 'FAR-0012',
+        id: '13',
+        codigo: 'FAR-0013',
         nombre: 'Ivermectina 1 % · 500 ml',
         categoria: 'Sanitario Animal',
-        descripcion: 'Endectocida inyectable para control de parásitos internos y externos. Exige DIIO.',
+        descripcion: 'Endectocida inyectable. Exige DIIO obligatorio.',
         stockActual: 24.0,
         stockMinimo: 10.0,
         unidadMedida: 'frascos',
@@ -705,6 +732,97 @@ class DatabaseHelper {
     return null;
   }
 
+  Future<InsumoModel?> getInsumoByCodigo(String codigo) async {
+    final clean = codigo.trim().toUpperCase();
+    if (clean.isEmpty) return null;
+    final db = await instance.database;
+    final result = await db.query(
+      'insumos',
+      where: 'UPPER(codigo) = ?',
+      whereArgs: [clean],
+    );
+    if (result.isNotEmpty) {
+      return InsumoModel.fromMap(result.first);
+    }
+    return null;
+  }
+
+  Future<List<InsumoModel>> getInsumosNoSincronizados() async {
+    final db = await instance.database;
+    final result = await db.query('insumos', where: 'synced = 0 AND activo = 1');
+    return result.map((e) => InsumoModel.fromMap(e)).toList();
+  }
+
+  /// Remapea un producto creado offline al ID y SKU canónicos asignados por FastAPI/PostgreSQL
+  /// y reactiva las transacciones de ese producto que fallaron por 404.
+  Future<void> marcarInsumoSincronizadoYRemapear({
+    required String oldLocalId,
+    required String serverId,
+    required String serverCodigo,
+  }) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      final rows = await txn.query('insumos', where: 'id = ?', whereArgs: [oldLocalId]);
+      if (rows.isEmpty) return;
+
+      final existing = Map<String, Object?>.from(rows.first);
+      existing['id'] = serverId;
+      existing['codigo'] = serverCodigo;
+      existing['synced'] = 1;
+
+      if (oldLocalId != serverId) {
+        await txn.delete('insumos', where: 'id = ?', whereArgs: [oldLocalId]);
+      }
+      await txn.insert('insumos', existing, conflictAlgorithm: ConflictAlgorithm.replace);
+
+      await txn.update(
+        'sync_queue',
+        {
+          'insumo_id': serverId,
+          'insumo_codigo': serverCodigo,
+        },
+        where: 'insumo_id = ?',
+        whereArgs: [oldLocalId],
+      );
+
+      // Re-encolar automáticamente eventos que habían fallado porque el producto aún no existía en el servidor
+      await txn.update(
+        'sync_queue',
+        {
+          'sync_status': 'PENDIENTE',
+          'intentos': 0,
+          'error_mensaje': null,
+        },
+        where: "insumo_id = ? AND sync_status = 'ERROR'",
+        whereArgs: [serverId],
+      );
+    });
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  /// Devuelve el delta neto de stock (+INGRESO / -EGRESO) de movimientos aún PENDIENTE por insumo_id
+  /// para evitar que un refresco de catálogo desde la API pise operaciones offline sin enviar.
+  Future<Map<String, double>> getPendingStockDeltasByInsumo() async {
+    final db = await instance.database;
+    final rows = await db.query(
+      'sync_queue',
+      where: "sync_status = 'PENDIENTE'",
+    );
+    final deltas = <String, double>{};
+    for (final row in rows) {
+      final id = row['insumo_id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      final tipo = (row['tipo_movimiento'] ?? '').toString().toUpperCase();
+      final qty = (row['cantidad'] as num?)?.toDouble() ?? 0.0;
+      if (tipo == 'INGRESO') {
+        deltas[id] = (deltas[id] ?? 0.0) + qty;
+      } else if (tipo == 'EGRESO' || tipo == 'RETIRO') {
+        deltas[id] = (deltas[id] ?? 0.0) - qty;
+      }
+    }
+    return deltas;
+  }
+
   Future<List<InsumoModel>> getInsumosBajoStock() async {
     final all = await getAllInsumos();
     final low = all.where((i) => i.bajoStock).toList();
@@ -755,19 +873,28 @@ class DatabaseHelper {
     String? lote,
     String? fechaVencimiento,
     int diasResguardoLeche = 0,
+    String? forcedId,
+    bool synced = false,
     String usuarioNombre = 'Administrador',
   }) async {
     final db = await instance.database;
-    final all = await db.query('insumos');
-    int maxId = 12;
-    for (var row in all) {
-      final parsed = int.tryParse(row['id']?.toString() ?? '') ?? 0;
-      if (parsed > maxId) maxId = parsed;
+    String newId;
+    if (forcedId != null && forcedId.trim().isNotEmpty) {
+      newId = forcedId.trim();
+    } else {
+      final all = await db.query('insumos');
+      int maxId = 13;
+      for (var row in all) {
+        final parsed = int.tryParse(row['id']?.toString() ?? '') ?? 0;
+        if (parsed > maxId) maxId = parsed;
+      }
+      newId = (maxId + 1).toString();
     }
-    final newId = (maxId + 1).toString();
-    final cleanCodigo = codigo.trim().isEmpty
+
+    final rawSku = codigo.trim().toUpperCase();
+    final cleanCodigo = (rawSku.isEmpty || rawSku == 'AUTO')
         ? 'INS-${newId.padLeft(3, '0')}'
-        : codigo.trim().toUpperCase();
+        : rawSku;
 
     final nuevo = InsumoModel(
       id: newId,
@@ -790,7 +917,9 @@ class DatabaseHelper {
       diasResguardoLeche: diasResguardoLeche,
     );
 
-    await db.insert('insumos', nuevo.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    final rowMap = nuevo.toMap();
+    rowMap['synced'] = synced ? 1 : 0;
+    await db.insert('insumos', rowMap, conflictAlgorithm: ConflictAlgorithm.replace);
     await registrarAuditoriaLocal(
       titulo: 'Creaste ${nuevo.nombre}',
       detalle: '${nuevo.codigo} • Stock inicial: ${nuevo.stockActual.toInt()} ${nuevo.unidadMedida} en ${nuevo.bodega}',
@@ -992,6 +1121,8 @@ class DatabaseHelper {
     required double nuevoStock,
     required String motivo,
     String usuarioNombre = 'Administrador',
+    String rutUsuario = '15.111.222-3',
+    bool encolarSync = true,
   }) async {
     if (nuevoStock < 0) return false;
     final db = await instance.database;
@@ -1005,6 +1136,25 @@ class DatabaseHelper {
       where: 'id = ?',
       whereArgs: [insumoId],
     );
+
+    // Encolar movimiento AJUSTE para que el conteo físico se sincronice con PostgreSQL/Supabase
+    if (encolarSync && nuevoStock > 0) {
+      final tx = SyncTransactionModel(
+        insumoId: actual.id,
+        insumoCodigo: actual.codigo,
+        insumoNombre: actual.nombre,
+        tipoMovimiento: 'AJUSTE',
+        cantidad: nuevoStock,
+        unidadMedida: actual.unidadMedida,
+        observacion: 'Ajuste físico: $motivo',
+        centroCosto: actual.bodega.replaceFirst(RegExp(r'^Bodega\s+(de\s+)?', caseSensitive: false), ''),
+        lote: actual.lote,
+        rutUsuario: rutUsuario,
+        syncStatus: 'PENDIENTE',
+        stockResultante: nuevoStock,
+      );
+      await db.insert('sync_queue', tx.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    }
 
     final diffSign = diff >= 0 ? '+${diff.toInt()}' : '${diff.toInt()}';
     await registrarAuditoriaLocal(
@@ -1248,9 +1398,10 @@ class DatabaseHelper {
 
   Future<List<SyncTransactionModel>> getTransaccionesPendientes() async {
     final db = await instance.database;
+    // Excluir "poison pills" con intentos >= 5 para que no bloqueen ni reenvíen indefinidamente el lote
     final result = await db.query(
       'sync_queue',
-      where: "sync_status IN ('PENDIENTE', 'ERROR')",
+      where: "sync_status = 'PENDIENTE' OR (sync_status = 'ERROR' AND COALESCE(intentos, 0) < 5)",
       orderBy: 'fecha_local ASC',
     );
     return result.map((e) => SyncTransactionModel.fromMap(e)).toList();
@@ -1295,12 +1446,44 @@ class DatabaseHelper {
     await refreshReactiveCounters(notifyVersion: true);
   }
 
-  Future<void> marcarTransaccionError(String clientUuid, String error) async {
+  Future<void> marcarTransaccionError(
+    String clientUuid,
+    String error, {
+    bool permanent = false,
+  }) async {
     final db = await instance.database;
-    await db.rawUpdate(
-      "UPDATE sync_queue SET sync_status = 'ERROR', error_mensaje = ?, intentos = MIN(5, COALESCE(intentos, 0) + 1) WHERE client_uuid = ?",
-      [error, clientUuid],
+    if (permanent) {
+      await db.rawUpdate(
+        "UPDATE sync_queue SET sync_status = 'ERROR', error_mensaje = ?, intentos = 5 WHERE client_uuid = ?",
+        [error, clientUuid],
+      );
+    } else {
+      await db.rawUpdate(
+        "UPDATE sync_queue SET sync_status = 'ERROR', error_mensaje = ?, intentos = MIN(5, COALESCE(intentos, 0) + 1) WHERE client_uuid = ?",
+        [error, clientUuid],
+      );
+    }
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  Future<void> reintentarTransaccionError(String clientUuid) async {
+    final db = await instance.database;
+    await db.update(
+      'sync_queue',
+      {
+        'sync_status': 'PENDIENTE',
+        'intentos': 0,
+        'error_mensaje': null,
+      },
+      where: 'client_uuid = ?',
+      whereArgs: [clientUuid],
     );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  Future<void> descartarTransaccionError(String clientUuid) async {
+    final db = await instance.database;
+    await db.delete('sync_queue', where: 'client_uuid = ?', whereArgs: [clientUuid]);
     await refreshReactiveCounters(notifyVersion: true);
   }
 }

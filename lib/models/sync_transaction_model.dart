@@ -104,7 +104,7 @@ class SyncTransactionModel {
     );
   }
 
-  // Payload listo para enviar al endpoint batch de FastAPI (100% compatible)
+  // Payload listo para enviar al endpoint batch de FastAPI (con fallback SKU y DIIO canónico CL-XXXXXXXXX)
   Map<String, dynamic> toApiPayload() {
     String composedObs = observacion;
     if (centroCosto != null && centroCosto!.trim().isNotEmpty) {
@@ -114,13 +114,21 @@ class SyncTransactionModel {
         composedObs = '${centroCosto!.trim()} · $composedObs';
       }
     }
+
+    String? canonicalDiio;
+    if (diio != null && diio!.trim().isNotEmpty) {
+      final digits = diio!.replaceAll(RegExp(r'[^0-9]'), '');
+      canonicalDiio = digits.length == 9 ? 'CL-$digits' : diio!.trim().toUpperCase();
+    }
+
     return {
       'client_transaction_id': clientUuid,
       'insumo_id': insumoId,
+      'insumo_codigo': insumoCodigo,
       'tipo_movimiento': tipoMovimiento,
       'cantidad': cantidad,
       'observacion': composedObs,
-      'diio': diio,
+      'diio': canonicalDiio,
       'documento_referencia': documentoReferencia,
       'fecha_movimiento': fechaLocal,
     };

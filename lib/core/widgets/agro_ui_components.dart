@@ -65,13 +65,17 @@ class AgroStatusBadge extends StatelessWidget {
             Icon(icon, size: compact ? 12 : 13, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: compact ? 11.5 : 12,
-              fontWeight: FontWeight.w700,
-              color: fg,
-              height: 1.1,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: compact ? 11.5 : 12,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                height: 1.1,
+              ),
             ),
           ),
         ],
@@ -317,6 +321,12 @@ class AgroFilterChipPill extends StatelessWidget {
 String formatStockNumber(double value) {
   if (value % 1 == 0) return value.toInt().toString();
   return value.toStringAsFixed(1);
+}
+
+/// Acorta nombres de bodega eliminando 'Bodega ' y 'Bodega de ' (evita "de Nutrición Animal").
+String formatBodegaShort(String bodega) {
+  final cleaned = bodega.replaceFirst(RegExp(r'^Bodega\s+(de\s+)?', caseSensitive: false), '').trim();
+  return cleaned.isEmpty ? bodega : cleaned;
 }
 
 /// Centros de costo estándar de una lechería (Guía sección 3.D).

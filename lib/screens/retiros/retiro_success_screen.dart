@@ -231,9 +231,16 @@ class RetiroSuccessScreen extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+        Flexible(
+          flex: 4,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          ),
+        ),
         const SizedBox(width: 12),
         Expanded(
+          flex: 5,
           child: Text(
             value,
             textAlign: TextAlign.right,

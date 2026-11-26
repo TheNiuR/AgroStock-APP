@@ -129,7 +129,7 @@ class _AlertasStockScreenState extends State<AlertasStockScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(item.nombre, style: AppTheme.itemTitleStyle),
-                    Text('${item.codigo} · ${item.bodega.replaceAll("Bodega ", "")}', style: AppTheme.metadataStyle),
+                    Text('${item.codigo} · ${formatBodegaShort(item.bodega)}', style: AppTheme.metadataStyle),
                   ],
                 ),
               ),
@@ -151,18 +151,22 @@ class _AlertasStockScreenState extends State<AlertasStockScreen> {
           ),
           const SizedBox(height: 10),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Stock ${formatStockNumber(item.stockActual)} · mín. ${formatStockNumber(item.stockMinimo)} ${item.unidadMedida}',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              Expanded(
+                child: Text(
+                  'Stock ${formatStockNumber(item.stockActual)} · mín. ${formatStockNumber(item.stockMinimo)} ${item.unidadMedida}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-              if (canReceive)
+              if (canReceive) ...[
+                const SizedBox(width: 8),
                 SizedBox(
                   height: 38,
                   child: ElevatedButton.icon(
@@ -188,6 +192,7 @@ class _AlertasStockScreenState extends State<AlertasStockScreen> {
                     label: const Text('Reponer', style: TextStyle(fontSize: 12.5)),
                   ),
                 ),
+              ],
             ],
           ),
         ],

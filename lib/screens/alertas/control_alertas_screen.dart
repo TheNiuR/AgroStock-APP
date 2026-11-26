@@ -369,7 +369,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${item.codigo} · ${item.bodega.replaceAll("Bodega ", "")}',
+                            '${item.codigo} · ${formatBodegaShort(item.bodega)}',
                             style: AppTheme.metadataStyle,
                           ),
                         ],
@@ -394,32 +394,38 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                 ),
                 const SizedBox(height: 10),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Disponible: ${formatStockNumber(item.stockActual)} / Mín: ${formatStockNumber(item.stockMinimo)} ${item.unidadMedida}',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textPrimary,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        if (deficit > 0)
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            'Déficit de ${formatStockNumber(deficit)} ${item.unidadMedida} para nivel mínimo',
-                            style: TextStyle(
-                              fontSize: 12,
+                            'Disponible: ${formatStockNumber(item.stockActual)} / Mín: ${formatStockNumber(item.stockMinimo)} ${item.unidadMedida}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
                               fontWeight: FontWeight.w600,
-                              color: isCritical ? AppColors.error : AppColors.warning,
+                              color: AppColors.textPrimary,
+                              fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
-                      ],
+                          if (deficit > 0)
+                            Text(
+                              'Déficit de ${formatStockNumber(deficit)} ${item.unidadMedida} para mínimo',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: isCritical ? AppColors.error : AppColors.warning,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                    if (canReceive)
+                    if (canReceive) ...[
+                      const SizedBox(width: 8),
                       SizedBox(
                         height: 38,
                         child: ElevatedButton.icon(
@@ -435,6 +441,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                           label: const Text('Reponer'),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ],
@@ -538,7 +545,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${item.bodega.replaceAll("Bodega ", "")} · Stock: ${formatStockNumber(item.stockActual)} ${item.unidadMedida}',
+                        '${formatBodegaShort(item.bodega)} · Stock: ${formatStockNumber(item.stockActual)} ${item.unidadMedida}',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -689,6 +696,45 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(sub, style: AppTheme.metadataStyle),
+                  if (isErr) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              await DatabaseHelper.instance.reintentarTransaccionError(tx.clientUuid);
+                              await _sincronizarAhora();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 38),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text('Reintentar', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              await DatabaseHelper.instance.descartarTransaccionError(tx.clientUuid);
+                              await _loadAll();
+                              widget.onSynced?.call();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 38),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              foregroundColor: AppColors.error,
+                              side: const BorderSide(color: AppColors.errorBorder),
+                            ),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                            label: const Text('Descartar', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             );

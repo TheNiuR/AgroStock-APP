@@ -163,45 +163,53 @@ class _FichaAnimalScreenState extends State<FichaAnimalScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 42,
-                                    height: 42,
-                                    decoration: BoxDecoration(
-                                      color: isActive ? AppColors.successLight : AppColors.warningLight,
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Icon(
-                                      Icons.pets_rounded,
-                                      color: isActive ? AppColors.success : AppColors.warning,
-                                      size: 22,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'DIIO ${displayDiio.isEmpty ? "—" : displayDiio}',
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w800,
-                                          color: AppColors.textPrimary,
-                                          fontFeatures: [FontFeature.tabularFigures()],
-                                        ),
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: isActive ? AppColors.successLight : AppColors.warningLight,
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
-                                      if (animal != null)
-                                        Text(
-                                          animal['raza'].toString(),
-                                          style: AppTheme.metadataStyle,
-                                        ),
-                                    ],
-                                  ),
-                                ],
+                                      child: Icon(
+                                        Icons.pets_rounded,
+                                        color: isActive ? AppColors.success : AppColors.warning,
+                                        size: 22,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'DIIO ${displayDiio.isEmpty ? "—" : displayDiio}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 17.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppColors.textPrimary,
+                                              fontFeatures: [FontFeature.tabularFigures()],
+                                            ),
+                                          ),
+                                          if (animal != null)
+                                            Text(
+                                              animal['raza'].toString(),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: AppTheme.metadataStyle,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
+                              const SizedBox(width: 8),
                               AgroStatusBadge(
                                 label: animal == null ? 'No registrado' : (isActive ? 'Activo' : 'Inactivo'),
                                 tone: animal == null

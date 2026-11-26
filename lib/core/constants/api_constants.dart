@@ -8,9 +8,11 @@ class ApiConstants {
   static const String refreshToken = '/api/v1/auth/refresh';
   static const String logout = '/api/v1/auth/logout';
 
-  // Endpoints de Insumos e Inventario
+  // Endpoints de Insumos, Catálogos e Inventario
   static const String insumos = '/api/v1/insumos';
   static const String insumoDetail = '/api/v1/insumos/';
+  static const String bodegas = '/api/v1/bodegas';
+  static const String categorias = '/api/v1/categorias';
 
   // Sincronización Offline-First Idempotente (Lotes)
   static const String syncBatch = '/api/v1/sync/batch';
@@ -19,4 +21,10 @@ class ApiConstants {
   // Movimientos y Trazabilidad DIIO
   static const String movimientos = '/api/v1/movimientos';
   static const String animales = '/api/v1/animales/';
+
+  // Administración y Réplica Cloud
+  static const String adminUsuarios = '/api/v1/admin/usuarios';
+  static const String adminAuditoria = '/api/v1/admin/auditoria';
+  static const String adminSyncSupabase = '/api/v1/admin/sync-supabase';
+  static const String adminResetTransacciones = '/api/v1/admin/reset-transacciones';
 }

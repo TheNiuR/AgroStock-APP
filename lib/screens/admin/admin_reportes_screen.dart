@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import '../../core/constants/api_constants.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
@@ -8,7 +7,6 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/agro_header.dart';
 import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
-import '../../services/auth_service.dart';
 import '../../services/sync_service.dart';
 import 'admin_ingreso_insumo_screen.dart';
 import 'admin_inventario_crud_screen.dart';
@@ -221,16 +219,31 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                     ElevatedButton(
                       onPressed: () async {
                         if (rutCtrl.text.trim().isEmpty || nombreCtrl.text.trim().isEmpty) return;
+                        final pinVal = pinCtrl.text.length == 6 ? pinCtrl.text : '123456';
+                        final remote = await SyncService.instance.crearUsuarioRemoto(
+                          rut: rutCtrl.text,
+                          nombre: nombreCtrl.text,
+                          rol: rol,
+                          pin: pinVal,
+                        );
                         await DatabaseHelper.instance.guardarUsuarioLocal(
                           rut: rutCtrl.text,
                           nombre: nombreCtrl.text,
                           rol: rol,
-                          pin: pinCtrl.text.length == 6 ? pinCtrl.text : '123456',
+                          pin: pinVal,
                           activo: true,
                         );
                         HapticFeedback.mediumImpact();
                         if (ctx.mounted) Navigator.of(ctx).pop();
                         await _loadAdminData();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(remote.ok ? 'Usuario creado y sincronizado.' : remote.message),
+                              backgroundColor: remote.ok ? AppColors.emeraldDark : AppColors.warning,
+                            ),
+                          );
+                        }
                       },
                       child: const Text('Crear usuario'),
                     ),
@@ -372,27 +385,14 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                 title: const Text('Forzar réplica Railway → Supabase', style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () async {
                   Navigator.of(ctx).pop();
-                  try {
-                    final r = await http
-                        .post(
-                          Uri.parse('${ApiConstants.baseUrl}/api/v1/admin/sync-supabase'),
-                          headers: AuthService.instance.authHeaders,
-                        )
-                        .timeout(const Duration(seconds: 8));
-                    if (mounted) {
-                      final msg = r.statusCode == 200
-                          ? 'Réplica hacia Supabase completada.'
-                          : 'Servidor respondió HTTP ${r.statusCode}';
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(msg), backgroundColor: AppColors.emeraldDark),
-                      );
-                    }
-                  } catch (_) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Modo offline: se replicará cuando haya conexión.')),
-                      );
-                    }
+                  final res = await SyncService.instance.postAdminAction(ApiConstants.adminSyncSupabase);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(res.ok ? 'Réplica hacia Supabase completada.' : res.message),
+                        backgroundColor: res.ok ? AppColors.emeraldDark : AppColors.warning,
+                      ),
+                    );
                   }
                 },
               ),
@@ -415,20 +415,18 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                 onTap: () async {
                   Navigator.of(ctx).pop();
                   await DatabaseHelper.instance.limpiarDatosTransaccionalesLocales();
-                  try {
-                    await http
-                        .post(
-                          Uri.parse('${ApiConstants.baseUrl}/api/v1/admin/reset-transacciones'),
-                          headers: AuthService.instance.authHeaders,
-                        )
-                        .timeout(const Duration(seconds: 8));
-                  } catch (_) {}
+                  final res = await SyncService.instance.postAdminAction(ApiConstants.adminResetTransacciones);
+                  await SyncService.instance.sincronizarCatalogoDesdeApi();
                   await _loadAdminData();
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Bases de datos limpiadas correctamente.'),
-                        backgroundColor: AppColors.emeraldDark,
+                      SnackBar(
+                        content: Text(
+                          res.ok
+                              ? 'Bases de datos local y cloud limpiadas correctamente.'
+                              : 'SQLite local limpiada (${res.message}).',
+                        ),
+                        backgroundColor: res.ok ? AppColors.emeraldDark : AppColors.warning,
                       ),
                     );
                   }

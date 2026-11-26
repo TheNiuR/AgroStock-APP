@@ -1,8 +1,5 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
-import '../../core/constants/api_constants.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/theme/app_theme.dart';
@@ -10,6 +7,7 @@ import '../../core/widgets/agro_header.dart';
 import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/sync_service.dart';
 import 'admin_ingreso_insumo_screen.dart';
 
 class AdminInventarioCrudScreen extends StatefulWidget {
@@ -327,7 +325,9 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
 
                         if (isEdit) {
                           final actualizado = productoActual.copyWith(
-                            codigo: codigoCtrl.text.trim().isEmpty ? productoActual.codigo : codigoCtrl.text.trim(),
+                            codigo: codigoCtrl.text.trim().isEmpty || codigoCtrl.text.trim().toUpperCase() == 'AUTO'
+                                ? productoActual.codigo
+                                : codigoCtrl.text.trim().toUpperCase(),
                             nombre: nombreCtrl.text.trim(),
                             categoria: categoria,
                             descripcion: descCtrl.text.trim(),
@@ -345,23 +345,43 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                             actualizado,
                             motivoAuditoria: 'Actualizaste ${actualizado.nombre}',
                           );
-                          try {
-                            await http
-                                .patch(
-                                  Uri.parse('${ApiConstants.baseUrl}/api/v1/insumos/${actualizado.id}'),
-                                  headers: AuthService.instance.authHeaders,
-                                  body: jsonEncode({
-                                    'descripcion': actualizado.nombre,
-                                    'detalle_tecnico': actualizado.descripcion,
-                                    'stock_minimo': actualizado.stockMinimo,
-                                    'unidad_medida': actualizado.unidadMedida,
-                                  }),
-                                )
-                                .timeout(const Duration(seconds: 4));
-                          } catch (_) {}
+                          final remote = await SyncService.instance.actualizarProductoRemoto(actualizado);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(remote.ok ? 'Producto actualizado y sincronizado.' : remote.message),
+                                backgroundColor: remote.ok ? AppColors.emeraldDark : AppColors.warning,
+                              ),
+                            );
+                          }
                         } else {
+                          final remote = await SyncService.instance.crearProductoRemoto(
+                            codigoSku: codigoCtrl.text,
+                            nombre: nombreCtrl.text,
+                            categoria: categoria,
+                            descripcion: descCtrl.text,
+                            stockActual: sActual,
+                            stockMinimo: sMin,
+                            unidadMedida: unidad,
+                            requiresDiio: requiresDiio,
+                            bodega: bodega,
+                          );
+                          final serverModel = remote.ok && remote.data is InsumoModel
+                              ? remote.data as InsumoModel
+                              : null;
+
+                          // Si el servidor devolvió 409/422 (ej. SKU duplicado), informar sin crear duplicado huérfano
+                          if (!remote.ok && remote.statusCode != null && remote.statusCode! >= 400 && remote.statusCode! < 500) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(remote.message), backgroundColor: AppColors.errorBar),
+                              );
+                            }
+                            return;
+                          }
+
                           final creado = await DatabaseHelper.instance.crearInsumoLocal(
-                            codigo: codigoCtrl.text,
+                            codigo: serverModel?.codigo ?? codigoCtrl.text,
                             nombre: nombreCtrl.text,
                             categoria: categoria,
                             descripcion: descCtrl.text,
@@ -374,25 +394,21 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                             lote: loteCtrl.text,
                             fechaVencimiento: vencCtrl.text,
                             diasResguardoLeche: diasResg,
+                            forcedId: serverModel?.id,
+                            synced: serverModel != null,
                           );
-                          try {
-                            await http
-                                .post(
-                                  Uri.parse('${ApiConstants.baseUrl}/api/v1/insumos'),
-                                  headers: AuthService.instance.authHeaders,
-                                  body: jsonEncode({
-                                    'id_bodega': 1,
-                                    'id_categoria': requiresDiio ? 4 : 1,
-                                    'codigo_sku': creado.codigo,
-                                    'descripcion': creado.nombre,
-                                    'detalle_tecnico': creado.descripcion,
-                                    'stock_actual': creado.stockActual,
-                                    'stock_minimo': creado.stockMinimo,
-                                    'unidad_medida': creado.unidadMedida,
-                                  }),
-                                )
-                                .timeout(const Duration(seconds: 4));
-                          } catch (_) {}
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  serverModel != null
+                                      ? 'Producto creado y sincronizado (${creado.codigo}).'
+                                      : remote.message,
+                                ),
+                                backgroundColor: serverModel != null ? AppColors.emeraldDark : AppColors.warning,
+                              ),
+                            );
+                          }
                         }
 
                         HapticFeedback.mediumImpact();
@@ -512,9 +528,29 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Había: ${formatStockNumber(item.stockActual)}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                        Text('Dif: $diffStr', style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary)),
-                        Text('Quedarán: ${formatStockNumber(nuevoStock)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                        Flexible(
+                          child: Text(
+                            'Había: ${formatStockNumber(item.stockActual)}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Dif: $diffStr',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Quedarán: ${formatStockNumber(nuevoStock)}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -535,13 +571,18 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                   const SizedBox(height: 16),
                   ElevatedButton(
                     onPressed: () async {
+                      final user = AuthService.instance.currentUser;
                       await DatabaseHelper.instance.ajustarStockDirectoLocal(
                         insumoId: item.id,
                         nuevoStock: nuevoStock,
                         motivo: motivo,
+                        usuarioNombre: user?.nombre ?? 'Administrador',
+                        rutUsuario: user?.rut ?? '15.111.222-3',
+                        encolarSync: true,
                       );
                       HapticFeedback.heavyImpact();
                       if (ctx.mounted) Navigator.of(ctx).pop();
+                      await SyncService.instance.sincronizarColaPendiente();
                       await _loadData();
                     },
                     child: const Text('Confirmar ajuste'),
@@ -719,7 +760,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                     Text(item.nombre, style: AppTheme.itemTitleStyle),
                     const SizedBox(height: 2),
                     Text(
-                      '${item.codigo} · ${item.bodega.replaceAll("Bodega ", "")}${item.lote != null ? " · Lote ${item.lote}" : ""}',
+                      '${item.codigo} · ${formatBodegaShort(item.bodega)}${item.lote != null ? " · Lote ${item.lote}" : ""}',
                       style: AppTheme.metadataStyle,
                     ),
                   ],
@@ -784,6 +825,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                   label: const Text('Archivar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.error)),
                   onPressed: () async {
                     await DatabaseHelper.instance.eliminarInsumoLocal(item.id);
+                    await SyncService.instance.actualizarProductoRemoto(item.copyWith(activo: false));
                     await _loadData();
                   },
                 )
@@ -795,6 +837,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                   label: const Text('Restaurar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.success)),
                   onPressed: () async {
                     await DatabaseHelper.instance.restaurarInsumoLocal(item.id);
+                    await SyncService.instance.actualizarProductoRemoto(item.copyWith(activo: true));
                     await _loadData();
                   },
                 ),

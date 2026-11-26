@@ -687,6 +687,7 @@ class _QuickMovementBottomSheetState extends State<_QuickMovementBottomSheet> {
                       const SizedBox(height: 10),
                       TextField(
                         controller: _obsCtrl,
+                        scrollPadding: const EdgeInsets.only(bottom: 120),
                         decoration: const InputDecoration(
                           hintText: 'Observación opcional (ej. Ordeña AM, Lote 2)',
                           prefixIcon: Icon(Icons.notes_rounded, size: 19, color: AppColors.textSecondary),
@@ -717,6 +718,7 @@ class _QuickMovementBottomSheetState extends State<_QuickMovementBottomSheet> {
                           Expanded(
                             child: TextField(
                               controller: _guiaCtrl,
+                              scrollPadding: const EdgeInsets.only(bottom: 120),
                               onChanged: (_) => setState(() {}),
                               decoration: const InputDecoration(
                                 labelText: 'Guía / Factura *',
@@ -728,6 +730,7 @@ class _QuickMovementBottomSheetState extends State<_QuickMovementBottomSheet> {
                           Expanded(
                             child: TextField(
                               controller: _loteCtrl,
+                              scrollPadding: const EdgeInsets.only(bottom: 120),
                               decoration: const InputDecoration(
                                 labelText: 'Lote (FEFO)',
                                 hintText: 'Ej. LOT-2611A',
@@ -748,7 +751,7 @@ class _QuickMovementBottomSheetState extends State<_QuickMovementBottomSheet> {
                         items: _bodegas
                             .map((b) => DropdownMenuItem(
                                   value: b,
-                                  child: Text(b.replaceAll('Bodega ', ''), overflow: TextOverflow.ellipsis),
+                                  child: Text(formatBodegaShort(b), overflow: TextOverflow.ellipsis),
                                 ))
                             .toList(),
                         onChanged: (v) {
@@ -756,28 +759,45 @@ class _QuickMovementBottomSheetState extends State<_QuickMovementBottomSheet> {
                         },
                       ),
                     ],
+                    if (MediaQuery.of(context).viewInsets.bottom > 80) ...[
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: _canSubmit ? _confirmar : null,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _isSalida ? AppColors.primary : AppColors.emeraldDark,
+                          minimumSize: const Size.fromHeight(50),
+                        ),
+                        icon: Icon(_isSalida ? Icons.north_rounded : Icons.south_rounded, size: 20),
+                        label: Text(
+                          _isSalida
+                              ? 'Confirmar Salida (-${formatStockNumber(_cantidad)} $unidad)'
+                              : 'Confirmar Entrada (+${formatStockNumber(_cantidad)} $unidad)',
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
 
-            // Botón principal anclado en la zona del pulgar (Thumb-Zone)
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-              decoration: const BoxDecoration(
-                color: AppColors.card,
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: ElevatedButton.icon(
-                onPressed: _canSubmit ? _confirmar : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _isSalida ? AppColors.primary : AppColors.emeraldDark,
-                  minimumSize: const Size.fromHeight(54),
+            // Botón principal anclado en la zona del pulgar (se integra en el scroll cuando el teclado está abierto)
+            if (MediaQuery.of(context).viewInsets.bottom <= 80)
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                decoration: const BoxDecoration(
+                  color: AppColors.card,
+                  border: Border(top: BorderSide(color: AppColors.border)),
                 ),
-                icon: _isSaving
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
+                child: ElevatedButton.icon(
+                  onPressed: _canSubmit ? _confirmar : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _isSalida ? AppColors.primary : AppColors.emeraldDark,
+                    minimumSize: const Size.fromHeight(54),
+                  ),
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
                         child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                       )
                     : Icon(_isSalida ? Icons.north_rounded : Icons.south_rounded, size: 22),
