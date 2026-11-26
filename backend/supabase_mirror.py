@@ -367,11 +367,22 @@ async def mirror_product_and_audit(
     *,
     producto_payload: dict[str, Any],
     auditoria_payload: dict[str, Any],
+    bodega_nombre: str | None = None,
+    categoria_nombre: str | None = None,
 ) -> None:
-    """Replica producto y registro de auditoría hacia Supabase."""
+    """Replica producto y registro de auditoría hacia Supabase remapeando FK si difieren."""
     if not is_supabase_enabled():
         return
-    await supabase_upsert("producto", producto_payload, "id_producto")
+    p_pay = dict(producto_payload)
+    if bodega_nombre:
+        sb_bods = await supabase_fetch_map("bodega", "nombre_ubicacion", "id_bodega")
+        if bodega_nombre in sb_bods:
+            p_pay["id_bodega"] = sb_bods[bodega_nombre]
+    if categoria_nombre:
+        sb_cats = await supabase_fetch_map("categoria", "nombre_categoria", "id_categoria")
+        if categoria_nombre in sb_cats:
+            p_pay["id_categoria"] = sb_cats[categoria_nombre]
+    await supabase_upsert("producto", p_pay, "id_producto")
     await supabase_upsert("registro_auditoria", auditoria_payload, "id_auditoria")
 
 

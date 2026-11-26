@@ -27,12 +27,22 @@ async def sincronizar_lote(
     user: Usuario = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Extraer valores escalares ANTES de cualquier rollback (evita MissingGreenlet en SQLAlchemy Async)
+    actor_id = user.id_usuario
+    actor_role = user.rol.nombre_rol
+
     procesados = []
     rechazados = []
 
     for tx in batch.transacciones:
         try:
-            res = await procesar_movimiento_transaccional(db, user, tx)
+            res = await procesar_movimiento_transaccional(
+                db,
+                user,
+                tx,
+                actor_id=actor_id,
+                actor_role=actor_role,
+            )
             procesados.append(res)
         except HTTPException as he:
             await db.rollback()
@@ -50,6 +60,15 @@ async def sincronizar_lote(
                     "client_transaction_id": tx.id_transaccion_local or tx.client_transaction_id,
                     "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
                     "detail": str(ve),
+                }
+            )
+        except Exception as exc:
+            await db.rollback()
+            rechazados.append(
+                {
+                    "client_transaction_id": tx.id_transaccion_local or tx.client_transaction_id,
+                    "status_code": status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    "detail": f"Error interno al procesar transacción ({type(exc).__name__}).",
                 }
             )
 

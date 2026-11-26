@@ -6,7 +6,7 @@ from sqlalchemy.orm import selectinload
 from backend.database import get_db
 from backend.models import Animal, Bodega, Categoria, Producto, RegistroAuditoria, Usuario
 from backend.schemas import InsumoOut, ProductoCreate, ProductoUpdate
-from backend.security import Permission, get_current_user, require_permission
+from backend.security import Permission, get_current_user, normalize_diio, require_permission
 from backend.supabase_mirror import (
     fire_and_forget_supabase,
     is_supabase_enabled,
@@ -81,8 +81,14 @@ async def crear_producto(
     user: Usuario = Depends(require_permission(Permission.GESTION_PRODUCTOS)),
     db: AsyncSession = Depends(get_db),
 ):
+    sku_clean = req.codigo_sku.strip().upper()
+    if sku_clean in ("", "AUTO"):
+        count_rows = (await db.execute(select(Producto.id_producto))).scalars().all()
+        next_num = (max(count_rows) if count_rows else 0) + 1
+        sku_clean = f"INS-{next_num:03d}"
+
     dup = await db.execute(
-        select(Producto).where(Producto.codigo_sku == req.codigo_sku.strip())
+        select(Producto).where(Producto.codigo_sku == sku_clean)
     )
     if dup.scalar_one_or_none():
         raise HTTPException(
@@ -101,7 +107,7 @@ async def crear_producto(
     prod = Producto(
         id_bodega=req.id_bodega,
         id_categoria=req.id_categoria,
-        codigo_sku=req.codigo_sku.strip(),
+        codigo_sku=sku_clean,
         descripcion=req.descripcion.strip(),
         detalle_tecnico=req.detalle_tecnico,
         stock_actual=req.stock_actual,
@@ -127,6 +133,8 @@ async def crear_producto(
             mirror_product_and_audit(
                 producto_payload=serialize_producto(prod),
                 auditoria_payload=serialize_auditoria(audit),
+                bodega_nombre=bod.nombre_ubicacion,
+                categoria_nombre=cat.nombre_categoria,
             )
         )
 
@@ -163,6 +171,10 @@ async def actualizar_producto(
         prod.stock_minimo = req.stock_minimo
     if req.unidad_medida is not None:
         prod.unidad_medida = req.unidad_medida.strip()
+    if req.id_bodega is not None:
+        prod.id_bodega = req.id_bodega
+    if req.id_categoria is not None:
+        prod.id_categoria = req.id_categoria
     if req.activo is not None:
         prod.activo = req.activo
 
@@ -176,14 +188,59 @@ async def actualizar_producto(
     db.add(audit)
     await db.commit()
 
+    stmt_ref = (
+        select(Producto)
+        .options(selectinload(Producto.categoria), selectinload(Producto.bodega))
+        .where(Producto.id_producto == prod.id_producto)
+    )
+    prod = (await db.execute(stmt_ref)).scalar_one()
+
     if is_supabase_enabled():
         fire_and_forget_supabase(
             mirror_product_and_audit(
                 producto_payload=serialize_producto(prod),
                 auditoria_payload=serialize_auditoria(audit),
+                bodega_nombre=prod.bodega.nombre_ubicacion,
+                categoria_nombre=prod.categoria.nombre_categoria,
             )
         )
     return _to_insumo_out(prod)
+
+
+@router.get("/api/v1/bodegas")
+async def listar_bodegas(
+    user: Usuario = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(select(Bodega).where(Bodega.activo.is_(True)).order_by(Bodega.id_bodega.asc()))
+    ).scalars().all()
+    return [
+        {
+            "id_bodega": b.id_bodega,
+            "nombre": b.nombre_ubicacion,
+            "sector": b.sector_predio or "Sector Principal",
+        }
+        for b in rows
+    ]
+
+
+@router.get("/api/v1/categorias")
+async def listar_categorias(
+    user: Usuario = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(select(Categoria).order_by(Categoria.id_categoria.asc()))
+    ).scalars().all()
+    return [
+        {
+            "id_categoria": c.id_categoria,
+            "nombre": c.nombre_categoria,
+            "exige_trazabilidad": bool(c.exige_trazabilidad),
+        }
+        for c in rows
+    ]
 
 
 @router.get("/api/v1/animales/{diio}")
@@ -192,7 +249,8 @@ async def verificar_diio(
     user: Usuario = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    res = await db.execute(select(Animal).where(Animal.diio == diio.strip().upper()))
+    norm_diio = normalize_diio(diio)
+    res = await db.execute(select(Animal).where(Animal.diio == norm_diio))
     animal = res.scalar_one_or_none()
     if not animal:
         raise HTTPException(
@@ -202,6 +260,6 @@ async def verificar_diio(
     if animal.estado != "ACTIVO":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"El animal {diio} se encuentra INACTIVO.",
+            detail=f"El animal {animal.diio} se encuentra INACTIVO.",
         )
     return {"id_animal": animal.id_animal, "diio": animal.diio, "estado": animal.estado}

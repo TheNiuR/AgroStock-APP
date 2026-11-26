@@ -87,6 +87,7 @@ async def crear_usuario(
             mirror_user_and_audit(
                 usuario_payload=serialize_usuario(nuevo),
                 auditoria_payload=serialize_auditoria(audit),
+                rol_nombre=req.nombre_rol,
             )
         )
     return {
@@ -136,11 +137,13 @@ async def actualizar_usuario(
     db.add(audit)
     await db.commit()
 
+    updated_role_name = req.nombre_rol or (objetivo.rol.nombre_rol if objetivo.rol else None)
     if is_supabase_enabled():
         fire_and_forget_supabase(
             mirror_user_and_audit(
                 usuario_payload=serialize_usuario(objetivo),
                 auditoria_payload=serialize_auditoria(audit),
+                rol_nombre=updated_role_name,
             )
         )
     return {"id_usuario": objetivo.id_usuario, "activo": objetivo.activo}

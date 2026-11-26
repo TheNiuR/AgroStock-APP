@@ -72,6 +72,8 @@ class ProductoUpdate(BaseModel):
     detalle_tecnico: Optional[str] = Field(None, max_length=500)
     stock_minimo: Optional[float] = Field(None, ge=0)
     unidad_medida: Optional[str] = Field(None, min_length=1, max_length=20)
+    id_bodega: Optional[int] = Field(None, ge=1)
+    id_categoria: Optional[int] = Field(None, ge=1)
     activo: Optional[bool] = None
 
 
@@ -80,6 +82,7 @@ class MovimientoItemIn(BaseModel):
     client_transaction_id: Optional[str] = Field(None, min_length=8, max_length=64)
     id_producto: Optional[int] = Field(None, ge=1)
     insumo_id: Optional[str] = Field(None, min_length=1, max_length=32)
+    insumo_codigo: Optional[str] = Field(None, max_length=60)
     tipo_operacion: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
     tipo_movimiento: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
     cantidad: float = Field(..., gt=0, le=1_000_000)

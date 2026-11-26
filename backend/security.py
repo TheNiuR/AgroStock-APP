@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -72,6 +73,14 @@ ROLE_PERMISSIONS: dict[str, set[Permission]] = {
 
 def normalize_rut(rut: str) -> str:
     return rut.replace(".", "").replace("-", "").strip().upper()
+
+
+def normalize_diio(raw: str) -> str:
+    """Normaliza cualquier formato de arete DIIO ('152 034 871', '123456789', 'CL-123456789') a 'CL-XXXXXXXXX'."""
+    digits = re.sub(r"[^0-9]", "", raw or "")
+    if len(digits) == 9:
+        return f"CL-{digits}"
+    return (raw or "").strip().upper()
 
 
 def hash_pin(pin: str) -> str:

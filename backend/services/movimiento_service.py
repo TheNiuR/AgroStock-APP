@@ -15,7 +15,7 @@ from backend.models import (
 )
 from backend.mongo_outbox import build_event_document
 from backend.schemas import MovimientoItemIn
-from backend.security import Permission, has_permission
+from backend.security import Permission, has_permission, normalize_diio
 from backend.supabase_mirror import (
     fire_and_forget_supabase,
     is_supabase_enabled,
@@ -32,20 +32,29 @@ async def procesar_movimiento_transaccional(
     db: AsyncSession,
     user: Usuario,
     item: MovimientoItemIn,
+    *,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
 ) -> dict:
     """
     Ejecuta un movimiento de inventario de forma atómica e idempotente:
     1. Idempotencia por id_transaccion_local.
     2. Verificación de permisos RBAC en servidor según tipo de operación y trazabilidad.
-    3. Validación de producto, categoría (exige_trazabilidad) y DIIO en tabla animal.
+    3. Validación de producto (por id_producto con fallback a codigo_sku), categoría y DIIO normalizado.
     4. Actualización atómica de stock con protección contra stock negativo.
     5. Registro de auditoría y evento en sync_outbox.
     """
     tx_id = item.resolve_tx_id()
-    prod_id = item.resolve_producto_id()
+    prod_id: int | None = None
+    try:
+        prod_id = item.resolve_producto_id()
+    except ValueError:
+        if not item.insumo_codigo:
+            raise
     tipo_op = item.resolve_tipo()
     fecha_cliente = item.resolve_fecha_cliente()
-    role_name = user.rol.nombre_rol
+    user_id = actor_id or user.id_usuario
+    role_name = actor_role or user.rol.nombre_rol
 
     # 1. Idempotencia: si ya fue procesado antes, devolver resultado previo sin tocar stock
     existing_res = await db.execute(
@@ -84,19 +93,31 @@ async def procesar_movimiento_transaccional(
             detail="El ingreso requiere un número de guía o documento de referencia.",
         )
 
-    # 3. Cargar producto y categoría (el servidor determina exige_trazabilidad, no el cliente)
-    prod_stmt = (
-        select(Producto)
-        .options(selectinload(Producto.categoria))
-        .where(Producto.id_producto == prod_id, Producto.activo.is_(True))
-    )
-    prod_res = await db.execute(prod_stmt)
-    producto = prod_res.scalar_one_or_none()
+    # 3. Cargar producto y categoría (por id_producto y fallback por codigo_sku si difiere el ID local)
+    producto = None
+    if prod_id is not None:
+        prod_stmt = (
+            select(Producto)
+            .options(selectinload(Producto.categoria))
+            .where(Producto.id_producto == prod_id, Producto.activo.is_(True))
+        )
+        producto = (await db.execute(prod_stmt)).scalar_one_or_none()
+    if not producto and item.insumo_codigo:
+        sku_stmt = (
+            select(Producto)
+            .options(selectinload(Producto.categoria))
+            .where(
+                Producto.codigo_sku == item.insumo_codigo.strip().upper(),
+                Producto.activo.is_(True),
+            )
+        )
+        producto = (await db.execute(sku_stmt)).scalar_one_or_none()
     if not producto:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="El producto especificado no existe o está inactivo.",
         )
+    prod_id = producto.id_producto
 
     requiere_diio = bool(producto.categoria.exige_trazabilidad)
     stock_disponible = float(producto.stock_actual)
@@ -119,7 +140,8 @@ async def procesar_movimiento_transaccional(
         if item.id_animal:
             anim_stmt = select(Animal).where(Animal.id_animal == item.id_animal)
         else:
-            anim_stmt = select(Animal).where(Animal.diio == item.diio.strip().upper())
+            norm_diio = normalize_diio(item.diio or "")
+            anim_stmt = select(Animal).where(Animal.diio == norm_diio)
 
         anim_res = await db.execute(anim_stmt)
         animal = anim_res.scalar_one_or_none()
@@ -184,7 +206,7 @@ async def procesar_movimiento_transaccional(
     # 6. Insertar movimiento
     mov = Movimiento(
         id_transaccion_local=tx_id,
-        id_usuario=user.id_usuario,
+        id_usuario=user_id,
         id_producto=prod_id,
         id_animal=animal_id,
         id_proveedor=item.id_proveedor,
@@ -202,7 +224,7 @@ async def procesar_movimiento_transaccional(
 
     # 7. Auditoría y Outbox documental en la misma transacción
     audit = RegistroAuditoria(
-        id_usuario=user.id_usuario,
+        id_usuario=user_id,
         accion=f"MOVIMIENTO_{tipo_op}",
         entidad="movimiento",
         id_entidad=mov.id_movimiento,
@@ -236,13 +258,15 @@ async def procesar_movimiento_transaccional(
 
     if is_supabase_enabled():
         await db.refresh(producto)
+        # Re-cargar usuario solo si fue expirado por un rollback previo en el mismo batch
+        u_obj = (await db.execute(select(Usuario).where(Usuario.id_usuario == user_id))).scalar_one_or_none()
         fire_and_forget_supabase(
             mirror_movimiento_bundle(
                 producto_payload=serialize_producto(producto),
                 movimiento_payload=serialize_movimiento(mov),
                 auditoria_payload=serialize_auditoria(audit),
                 outbox_payload=serialize_outbox(outbox),
-                usuario_payload=serialize_usuario(user),
+                usuario_payload=serialize_usuario(u_obj) if u_obj else None,
                 rol_nombre=role_name,
             )
         )
