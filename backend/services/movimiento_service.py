@@ -16,6 +16,16 @@ from backend.models import (
 from backend.mongo_outbox import build_event_document
 from backend.schemas import MovimientoItemIn
 from backend.security import Permission, has_permission
+from backend.supabase_mirror import (
+    fire_and_forget_supabase,
+    is_supabase_enabled,
+    mirror_movimiento_bundle,
+    serialize_auditoria,
+    serialize_movimiento,
+    serialize_outbox,
+    serialize_producto,
+    serialize_usuario,
+)
 
 
 async def procesar_movimiento_transaccional(
@@ -89,6 +99,7 @@ async def procesar_movimiento_transaccional(
         )
 
     requiere_diio = bool(producto.categoria.exige_trazabilidad)
+    stock_disponible = float(producto.stock_actual)
 
     # 4. Verificar permiso sanitario y DIIO si la categoría exige trazabilidad
     animal_id: str | None = None
@@ -153,7 +164,7 @@ async def procesar_movimiento_transaccional(
         if upd_res.rowcount == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Stock insuficiente. Stock actual: {producto.stock_actual}, solicitado: {item.cantidad}",
+                detail=f"Stock insuficiente. Stock actual: {stock_disponible}, solicitado: {item.cantidad}",
             )
     elif tipo_op == "INGRESO":
         upd = (
@@ -222,6 +233,19 @@ async def procesar_movimiento_transaccional(
     db.add(outbox)
 
     await db.commit()
+
+    if is_supabase_enabled():
+        await db.refresh(producto)
+        fire_and_forget_supabase(
+            mirror_movimiento_bundle(
+                producto_payload=serialize_producto(producto),
+                movimiento_payload=serialize_movimiento(mov),
+                auditoria_payload=serialize_auditoria(audit),
+                outbox_payload=serialize_outbox(outbox),
+                usuario_payload=serialize_usuario(user),
+                rol_nombre=role_name,
+            )
+        )
 
     return {
         "estado": "PROCESADO",

@@ -108,7 +108,7 @@ class SyncService {
     }
   }
 
-  // Actualiza el catálogo local de SQLite desde FastAPI cuando hay red
+  // Actualiza el catálogo local de SQLite desde FastAPI preservando metadatos FEFO locales
   Future<bool> sincronizarCatalogoDesdeApi() async {
     try {
       final response = await http
@@ -122,15 +122,25 @@ class SyncService {
         final List<dynamic> list = jsonDecode(response.body);
         final db = await DatabaseHelper.instance.database;
         for (var item in list) {
+          final idStr = item['id'].toString();
+          final existing = await DatabaseHelper.instance.getInsumoById(idStr);
           final insumo = InsumoModel(
-            id: item['id'].toString(),
+            id: idStr,
             codigo: item['codigo'] ?? '',
             nombre: item['nombre'] ?? '',
             categoria: item['categoria'] ?? '',
             descripcion: item['descripcion'] ?? '',
             stockActual: (item['stock_actual'] ?? 0).toDouble(),
+            stockMinimo: (item['stock_minimo'] ?? 30.0).toDouble(),
             unidadMedida: item['unidad_medida'] ?? 'kg',
             requiresDiio: item['requires_diio'] == true,
+            bodega: item['bodega'] ?? 'Bodega Central Moncopulli',
+            presentacion: item['presentacion']?.toString() ?? existing?.presentacion,
+            lote: item['lote']?.toString() ?? existing?.lote,
+            fechaVencimiento: item['fecha_vencimiento']?.toString() ?? existing?.fechaVencimiento,
+            diasResguardoLeche: item['dias_resguardo_leche'] is int
+                ? item['dias_resguardo_leche'] as int
+                : (existing?.diasResguardoLeche ?? 0),
           );
           await db.insert(
             'insumos',
@@ -138,6 +148,7 @@ class SyncService {
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         }
+        await DatabaseHelper.instance.refreshReactiveCounters(notifyVersion: true);
         return true;
       }
     } catch (_) {}

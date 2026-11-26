@@ -377,3 +377,31 @@ async def test_db01_db02_mongo_outbox_idempotente_y_recuperacion(client):
             {"id_transaccion_local": tx_id}, {"$setOnInsert": doc}, upsert=True
         )
         assert len([k for k in ok_col.docs if k == tx_id]) == 1
+
+
+@pytest.mark.asyncio
+async def test_supabase_mirror_sync_all(client, monkeypatch):
+    from backend import supabase_mirror
+
+    upserted_tables: dict[str, list[dict]] = {}
+
+    async def fake_upsert(table: str, records, on_conflict: str) -> bool:
+        items = records if isinstance(records, list) else [records]
+        upserted_tables.setdefault(table, []).extend(items)
+        return True
+
+    monkeypatch.setattr(supabase_mirror, "is_supabase_enabled", lambda: True)
+    monkeypatch.setattr(supabase_mirror, "supabase_upsert", fake_upsert)
+
+    tok_admin = await login_as(client, "151112223")
+    resp = await client.post(
+        "/api/v1/admin/sync-supabase",
+        headers=auth_headers(tok_admin["access_token"]),
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["tablas_sincronizadas"]["rol"] >= 4
+    assert data["tablas_sincronizadas"]["producto"] >= 9
+    assert data["tablas_sincronizadas"]["registro_auditoria"] >= 1
+    assert "registro_auditoria" in upserted_tables

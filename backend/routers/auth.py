@@ -21,6 +21,13 @@ from backend.security import (
     normalize_rut,
     verify_pin,
 )
+from backend.supabase_mirror import (
+    fire_and_forget_supabase,
+    is_supabase_enabled,
+    mirror_user_and_audit,
+    serialize_auditoria,
+    serialize_usuario,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Autenticación"])
 
@@ -65,16 +72,23 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
         if user.failed_attempts >= MAX_FAILED_ATTEMPTS:
             user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
             user.failed_attempts = 0
-        db.add(
-            RegistroAuditoria(
-                id_usuario=user.id_usuario,
-                accion="LOGIN_FALLIDO",
-                entidad="usuario",
-                id_entidad=user.id_usuario,
-                detalle={"failed_attempts": user.failed_attempts},
-            )
+        fail_audit = RegistroAuditoria(
+            id_usuario=user.id_usuario,
+            accion="LOGIN_FALLIDO",
+            entidad="usuario",
+            id_entidad=user.id_usuario,
+            detalle={"failed_attempts": user.failed_attempts},
         )
+        db.add(fail_audit)
         await db.commit()
+        if is_supabase_enabled():
+            fire_and_forget_supabase(
+                mirror_user_and_audit(
+                    usuario_payload=serialize_usuario(user),
+                    auditoria_payload=serialize_auditoria(fail_audit),
+                    rol_nombre=user.rol.nombre_rol,
+                )
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="PIN incorrecto.",
@@ -93,16 +107,24 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         )
     )
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="LOGIN_EXITOSO",
-            entidad="usuario",
-            id_entidad=user.id_usuario,
-            detalle={"rol": user.rol.nombre_rol},
-        )
+    ok_audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="LOGIN_EXITOSO",
+        entidad="usuario",
+        id_entidad=user.id_usuario,
+        detalle={"rol": user.rol.nombre_rol},
     )
+    db.add(ok_audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(user),
+                auditoria_payload=serialize_auditoria(ok_audit),
+                rol_nombre=user.rol.nombre_rol,
+            )
+        )
 
     return TokenResponse(
         access_token=access_token,

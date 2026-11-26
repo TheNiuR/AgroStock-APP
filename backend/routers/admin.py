@@ -1,13 +1,24 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.database import get_db
-from backend.models import Producto, RegistroAuditoria, Rol, Usuario
+from backend.models import Movimiento, Producto, RefreshToken, RegistroAuditoria, Rol, SyncOutbox, Usuario
+from backend.mongo_outbox import get_mongo_collection
 from backend.schemas import UsuarioCreate, UsuarioUpdate
 from backend.security import Permission, hash_pin, normalize_rut, require_permission
+from backend.seed import seed_initial_data
+from backend.supabase_mirror import (
+    fire_and_forget_supabase,
+    is_supabase_enabled,
+    mirror_user_and_audit,
+    serialize_auditoria,
+    serialize_usuario,
+    supabase_clean_transactional_data,
+    sync_all_to_supabase,
+)
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Administración y Reportes"])
 
@@ -61,16 +72,23 @@ async def crear_usuario(
     db.add(nuevo)
     await db.flush()
 
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="CREAR_USUARIO",
-            entidad="usuario",
-            id_entidad=nuevo.id_usuario,
-            detalle={"rol": req.nombre_rol},
-        )
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="CREAR_USUARIO",
+        entidad="usuario",
+        id_entidad=nuevo.id_usuario,
+        detalle={"rol": req.nombre_rol},
     )
+    db.add(audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(nuevo),
+                auditoria_payload=serialize_auditoria(audit),
+            )
+        )
     return {
         "id_usuario": nuevo.id_usuario,
         "identificador": nuevo.identificador,
@@ -108,16 +126,23 @@ async def actualizar_usuario(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rol inválido.")
         objetivo.id_rol = rol.id_rol
 
-    db.add(
-        RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="ACTUALIZAR_USUARIO",
-            entidad="usuario",
-            id_entidad=objetivo.id_usuario,
-            detalle={"activo": objetivo.activo},
-        )
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="ACTUALIZAR_USUARIO",
+        entidad="usuario",
+        id_entidad=objetivo.id_usuario,
+        detalle={"activo": objetivo.activo},
     )
+    db.add(audit)
     await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(objetivo),
+                auditoria_payload=serialize_auditoria(audit),
+            )
+        )
     return {"id_usuario": objetivo.id_usuario, "activo": objetivo.activo}
 
 
@@ -178,4 +203,60 @@ async def reporte_stock(
         "total_productos": len(items),
         "alertas_bajo_stock": sum(1 for i in items if i["alerta_bajo_stock"]),
         "items": items,
+    }
+
+
+@router.post("/sync-supabase")
+async def sincronizar_supabase_manual(
+    user: Usuario = Depends(require_permission(Permission.CONSULTAR_BITACORA_GLOBAL)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Sincroniza manualmente todas las tablas de PostgreSQL (Railway) hacia Supabase."""
+    counts = await sync_all_to_supabase(db)
+    return {
+        "status": "ok" if counts else "disabled",
+        "tablas_sincronizadas": counts,
+    }
+
+
+@router.post("/reset-transacciones")
+async def limpiar_datos_transaccionales_endpoint(
+    user: Usuario = Depends(require_permission(Permission.CONSULTAR_BITACORA_GLOBAL)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Limpia movimientos, sync_outbox, refresh_token y registro_auditoria en PostgreSQL,
+    MongoDB Atlas y Supabase Mirror, conservando los 4 roles, los 4 usuarios base
+    y restableciendo el catálogo limpio para pruebas de funcionamiento y rendimiento.
+    """
+    await db.execute(delete(SyncOutbox))
+    await db.execute(delete(Movimiento))
+    await db.execute(delete(RegistroAuditoria))
+    await db.execute(delete(RefreshToken))
+
+    core_ruts = {"14821903K", "151112223", "162223334", "173334445"}
+    await db.execute(delete(Usuario).where(Usuario.identificador.not_in(core_ruts)))
+    await db.commit()
+
+    # Re-sembrar valores base de stock y catálogo limpio
+    await seed_initial_data(db)
+
+    # Limpiar colección sync_events en MongoDB Atlas si está configurada
+    mongo_deleted = 0
+    col = get_mongo_collection()
+    if col is not None:
+        try:
+            res_m = col.delete_many({})
+            mongo_deleted = getattr(res_m, "deleted_count", 0)
+        except Exception:
+            pass
+
+    if is_supabase_enabled():
+        await supabase_clean_transactional_data()
+        fire_and_forget_supabase(sync_all_to_supabase())
+
+    return {
+        "status": "ok",
+        "mensaje": "Bases de datos limpiadas y listas para pruebas.",
+        "mongo_eventos_eliminados": mongo_deleted,
     }

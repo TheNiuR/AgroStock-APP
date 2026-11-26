@@ -1,241 +1,211 @@
 import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/agro_header.dart';
+import '../../core/widgets/agro_ui_components.dart';
 import '../../models/sync_transaction_model.dart';
+import '../../services/auth_service.dart';
 import '../home/main_navigation_screen.dart';
+import 'quick_movement_sheet.dart';
 
 class RetiroSuccessScreen extends StatelessWidget {
   final SyncTransactionModel transaccion;
+  final double? stockRestante;
 
-  const RetiroSuccessScreen({super.key, required this.transaccion});
+  const RetiroSuccessScreen({
+    super.key,
+    required this.transaccion,
+    this.stockRestante,
+  });
+
+  String _formatFechaHora(String iso) {
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      final dd = dt.day.toString().padLeft(2, '0');
+      final mm = dt.month.toString().padLeft(2, '0');
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final min = dt.minute.toString().padLeft(2, '0');
+      return '$dd-$mm-${dt.year} $hh:$min';
+    } catch (_) {
+      return iso;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final user = AuthService.instance.currentUser;
+    final rolLabel = user?.rol ?? 'Operario';
+    final isIngreso = transaccion.isIngreso;
+    final isTraspaso = transaccion.isTraspaso;
+    final isSent = transaccion.syncStatus == 'SINCRONIZADO';
+    final cantFmt = formatStockNumber(transaccion.cantidad);
+    final rest = stockRestante ?? transaccion.stockResultante;
+    final restFmt = rest != null
+        ? '${formatStockNumber(rest)} ${transaccion.unidadMedida}'
+        : 'Actualizado en SQLite';
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Ícono de Éxito Circular Grande
-                  Center(
-                    child: Container(
-                      width: 84,
-                      height: 84,
-                      decoration: const BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
+        child: Column(
+          children: [
+            AgroHeader(
+              title: isIngreso
+                  ? 'Entrada registrada'
+                  : (isTraspaso ? 'Traspaso registrado' : 'Salida registrada'),
+              subtitle: 'Comprobante local SQLite',
+              onBack: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+            ),
+
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 8),
+                    Center(
+                      child: Container(
+                        width: 68,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          color: isTraspaso ? AppColors.infoAccent : AppColors.emerald,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.check_rounded, color: Colors.white, size: 38),
                       ),
-                      child: const Icon(
-                        Icons.check,
-                        color: Colors.white,
-                        size: 52,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Guardado en este dispositivo',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Títulos
-                  const Text(
-                    'Retiro registrado',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.dark,
+                    const SizedBox(height: 4),
+                    const Text(
+                      'El movimiento y su respaldo en cola de sincronización quedaron asegurados.',
+                      textAlign: TextAlign.center,
+                      style: AppTheme.metadataStyle,
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'El insumo se ha retirado correctamente.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
+                    const SizedBox(height: 16),
 
-                  // Tarjeta con los detalles del retiro
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.border),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x06000000),
-                          blurRadius: 4,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5E8),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.eco, color: AppColors.primary, size: 26),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Insumo',
-                                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                                  ),
-                                  Text(
-                                    transaccion.insumoNombre,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Divider(height: 28, color: Color(0xFFEEEEEE)),
-
-                        // Cantidad y Fecha
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Cantidad retirada',
-                                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${transaccion.cantidad} ${transaccion.unidadMedida}',
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Container(width: 1, height: 36, color: const Color(0xFFEEEEEE)),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Fecha',
-                                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    transaccion.fechaLocal.split('T').first,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Divider(height: 28, color: Color(0xFFEEEEEE)),
-
-                        // Estado de sincronización
-                        const Text(
-                          'Estado de sincronización',
-                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(
-                              transaccion.syncStatus == 'SINCRONIZADO'
-                                  ? Icons.cloud_done
-                                  : Icons.cloud_queue,
-                              color: transaccion.syncStatus == 'SINCRONIZADO'
-                                  ? AppColors.primary
-                                  : AppColors.offline,
-                              size: 22,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              transaccion.syncStatus == 'SINCRONIZADO'
-                                  ? 'Sincronizado'
-                                  : 'Pendiente de sincronización (En SQLite)',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: transaccion.syncStatus == 'SINCRONIZADO'
-                                    ? AppColors.primary
-                                    : const Color(0xFF92400E),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-
-                  // Botón 1: Ver Historial ->
-                  SizedBox(
-                    height: 52,
-                    child: ElevatedButton(
-                      onPressed: () {
-                        Navigator.of(context).pushAndRemoveUntil(
-                          MaterialPageRoute(
-                            builder: (_) => const MainNavigationScreen(initialIndex: 2),
-                          ),
-                          (route) => false,
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.card,
+                        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                        border: Border.all(color: AppColors.border),
                       ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      child: Column(
                         children: [
-                          Text(
-                            'Ver historial',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                          _buildDetailRow('Insumo', transaccion.insumoNombre),
+                          const Divider(height: 18),
+                          _buildDetailRow(
+                            'Cantidad',
+                            '${isIngreso ? "+" : (isTraspaso ? "" : "-")}$cantFmt ${transaccion.unidadMedida}',
                           ),
-                          SizedBox(width: 8),
-                          Icon(Icons.arrow_forward, size: 20),
+                          if (transaccion.centroCosto != null && transaccion.centroCosto!.isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailRow(isIngreso ? 'Bodega destino' : 'Centro de costo', transaccion.centroCosto!),
+                          ],
+                          if (transaccion.lote != null && transaccion.lote!.isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailRow('Lote (FEFO)', transaccion.lote!),
+                          ],
+                          if (transaccion.diio != null && transaccion.diio!.isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailRow('Animal (DIIO)', transaccion.diio!),
+                          ],
+                          if (transaccion.documentoReferencia != null &&
+                              transaccion.documentoReferencia!.isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailRow('Documento guía', transaccion.documentoReferencia!),
+                          ],
+                          const Divider(height: 18),
+                          _buildDetailRow('Stock resultante', restFmt),
+                          const Divider(height: 18),
+                          _buildDetailRow('Responsable', '$rolLabel · ${transaccion.rutUsuario}'),
+                          const Divider(height: 18),
+                          _buildDetailRow('Fecha y hora', _formatFechaHora(transaccion.fechaLocal)),
+                          const Divider(height: 18),
+                          _buildDetailRow('ID de transacción', transaccion.shortUuid),
                         ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
 
-                  // Botón 2: Volver al inicio
-                  SizedBox(
-                    height: 52,
-                    child: OutlinedButton(
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: isSent ? AppColors.successLight : AppColors.warningLight,
+                        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                        border: Border.all(
+                          color: isSent ? AppColors.successBorder : AppColors.warningBorder,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isSent ? Icons.cloud_done_outlined : Icons.sync_rounded,
+                            color: isSent ? AppColors.success : AppColors.warning,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  isSent ? 'Registro confirmado' : 'Pendiente de sincronización',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isSent ? AppColors.success : AppColors.warning,
+                                  ),
+                                ),
+                                Text(
+                                  isSent
+                                      ? 'El movimiento ya figura confirmado en el sistema.'
+                                      : 'Se enviará automáticamente apenas el teléfono detecte cobertura.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: isSent ? AppColors.success : AppColors.warning,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        final tx = await showQuickMovementSheet(
+                          context,
+                          initialMode: isIngreso ? QuickMovementMode.entrada : QuickMovementMode.salida,
+                        );
+                        if (tx != null && context.mounted) {
+                          Navigator.of(context).pushReplacement(
+                            MaterialPageRoute(
+                              builder: (_) => RetiroSuccessScreen(
+                                transaccion: tx,
+                                stockRestante: tx.stockResultante,
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Registrar otro movimiento'),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton(
                       onPressed: () {
                         Navigator.of(context).pushAndRemoveUntil(
                           MaterialPageRoute(
@@ -244,26 +214,38 @@ class RetiroSuccessScreen extends StatelessWidget {
                           (route) => false,
                         );
                       },
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: AppColors.textPrimary,
-                        side: const BorderSide(color: AppColors.border),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      child: const Text(
-                        'Volver al inicio',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
+                      child: const Text('Volver al inicio'),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+              fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

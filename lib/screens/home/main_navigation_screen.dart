@@ -1,13 +1,21 @@
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/database/database_helper.dart';
+import '../../core/state/agro_data_bus.dart';
 import '../../services/sync_service.dart';
+import '../alertas/control_alertas_screen.dart';
+import '../historial/historial_screen.dart';
 import '../insumos/insumos_screen.dart';
-import '../perfil/perfil_screen.dart';
-import '../sync/sync_queue_screen.dart';
 import 'home_screen.dart';
 
+/// Navegación Principal en 4 Pestañas Ergonométricas (Guía Sección 3.A):
+/// 0. Inicio (Dashboard Operativo)
+/// 1. Inventario (Catálogo Visual Escaneable)
+/// 2. Kardex (Movimientos Cronológicos)
+/// 3. Control (Alertas de Stock, Vencimientos FEFO y Envíos Sync)
 class MainNavigationScreen extends StatefulWidget {
   final int initialIndex;
 
@@ -26,7 +34,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex;
+    _currentIndex = widget.initialIndex.clamp(0, 3);
+    DatabaseHelper.instance.refreshReactiveCounters();
     _verificarConectividadInicial();
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       final isConnected = results.any((r) => r != ConnectivityResult.none);
@@ -34,7 +43,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _wasOffline = true;
         return;
       }
-
       if (_wasOffline) {
         _wasOffline = false;
         _ejecutarSincronizacion(isRecovery: true);
@@ -43,14 +51,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   Future<void> _verificarConectividadInicial() async {
-    final results = await Connectivity().checkConnectivity();
-    if (!mounted) return;
-    final isConnected = results.any((r) => r != ConnectivityResult.none);
-    if (isConnected) {
-      await _ejecutarSincronizacion(isRecovery: false);
-    } else {
-      _wasOffline = true;
-    }
+    try {
+      final results = await Connectivity().checkConnectivity();
+      if (!mounted) return;
+      final isConnected = results.any((r) => r != ConnectivityResult.none);
+      if (isConnected) {
+        await _ejecutarSincronizacion(isRecovery: false);
+      } else {
+        _wasOffline = true;
+      }
+    } catch (_) {}
   }
 
   Future<void> _ejecutarSincronizacion({bool isRecovery = false}) async {
@@ -59,12 +69,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     try {
       final res = await SyncService.instance.sincronizarColaPendiente();
       await SyncService.instance.sincronizarCatalogoDesdeApi();
+      await DatabaseHelper.instance.refreshReactiveCounters(notifyVersion: true);
       if (mounted && res.totalProcesados > 0) {
         final prefix = isRecovery ? 'Conexión recuperada' : 'Sincronización';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('$prefix: ${res.mensaje}'),
-            backgroundColor: AppColors.primary,
+            backgroundColor: AppColors.emeraldDark,
           ),
         );
       }
@@ -82,18 +93,30 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   void _onTabTapped(int index) {
-    setState(() {
-      _currentIndex = index;
-    });
+    if (index != _currentIndex) {
+      HapticFeedback.selectionClick();
+    }
+    setState(() => _currentIndex = index);
+    DatabaseHelper.instance.refreshReactiveCounters();
+  }
+
+  void _openControlSegment(int segment) {
+    AgroDataBus.instance.controlTabSegment.value = segment;
+    _onTabTapped(3);
   }
 
   @override
   Widget build(BuildContext context) {
     final screens = [
-      HomeScreen(onTabChange: _onTabTapped),
-      const InsumosScreen(),
-      const SyncQueueScreen(),
-      const PerfilScreen(),
+      HomeScreen(
+        onTabChange: _onTabTapped,
+        onOpenControlSegment: _openControlSegment,
+      ),
+      InsumosScreen(onOpenSyncTab: () => _openControlSegment(2)),
+      HistorialScreen(onOpenSyncTab: () => _openControlSegment(2)),
+      ControlAlertasScreen(
+        onSynced: () => DatabaseHelper.instance.refreshReactiveCounters(notifyVersion: true),
+      ),
     ];
 
     return Scaffold(
@@ -103,62 +126,126 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
-          color: Colors.white,
+          color: AppColors.card,
           border: Border(
-            top: BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+            top: BorderSide(color: AppColors.border, width: 1),
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Color(0x08000000),
-              blurRadius: 8,
-              offset: Offset(0, -2),
-            ),
-          ],
         ),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
         child: SafeArea(
           top: false,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildNavItem(0, Icons.home_outlined, Icons.home, 'Inicio'),
-              _buildNavItem(1, Icons.eco_outlined, Icons.eco, 'Insumos'),
-              _buildNavItem(2, Icons.receipt_long_outlined, Icons.receipt_long, 'Movimientos'),
-              _buildNavItem(3, Icons.person_outline, Icons.person, 'Perfil'),
-            ],
+          child: SizedBox(
+            height: 68,
+            child: ValueListenableBuilder<int>(
+              valueListenable: AgroDataBus.instance.activeAlertsCount,
+              builder: (context, alertsCount, _) {
+                return ValueListenableBuilder<int>(
+                  valueListenable: AgroDataBus.instance.pendingSyncCount,
+                  builder: (context, pendingCount, __) {
+                    final controlBadge = alertsCount + pendingCount;
+                    return Row(
+                      children: [
+                        _buildNavItem(
+                          index: 0,
+                          icon: Icons.home_outlined,
+                          activeIcon: Icons.home_rounded,
+                          label: 'Inicio',
+                        ),
+                        _buildNavItem(
+                          index: 1,
+                          icon: Icons.inventory_2_outlined,
+                          activeIcon: Icons.inventory_2_rounded,
+                          label: 'Inventario',
+                        ),
+                        _buildNavItem(
+                          index: 2,
+                          icon: Icons.swap_vert_outlined,
+                          activeIcon: Icons.swap_vert_rounded,
+                          label: 'Kardex',
+                        ),
+                        _buildNavItem(
+                          index: 3,
+                          icon: Icons.notifications_none_rounded,
+                          activeIcon: Icons.notifications_active_rounded,
+                          label: 'Control',
+                          badgeCount: controlBadge,
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildNavItem(int index, IconData outlineIcon, IconData filledIcon, String label) {
+  Widget _buildNavItem({
+    required int index,
+    required IconData icon,
+    required IconData activeIcon,
+    required String label,
+    int badgeCount = 0,
+  }) {
     final isSelected = _currentIndex == index;
 
-    return InkWell(
-      onTap: () => _onTabTapped(index),
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFE8F5E9) : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
+    return Expanded(
+      child: InkWell(
+        onTap: () => _onTabTapped(index),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              isSelected ? filledIcon : outlineIcon,
-              color: isSelected ? AppColors.primary : AppColors.textSecondary,
-              size: 24,
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isSelected ? AppColors.successLight : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Icon(
+                    isSelected ? activeIcon : icon,
+                    color: isSelected ? AppColors.primary : AppColors.textSecondary,
+                    size: 23,
+                  ),
+                ),
+                if (badgeCount > 0)
+                  Positioned(
+                    top: -2,
+                    right: 4,
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.errorBar,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        badgeCount > 99 ? '99+' : '$badgeCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 3),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
+                fontSize: 11.5,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 color: isSelected ? AppColors.primary : AppColors.textSecondary,
               ),
             ),

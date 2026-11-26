@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import '../../models/insumo_model.dart';
 import '../../models/sync_transaction_model.dart';
+import '../state/agro_data_bus.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
@@ -12,6 +13,7 @@ class DatabaseHelper {
   Future<Database> get database async {
     if (_database != null) return _database!;
     _database = await _initDB('agrostock_offline.db');
+    await refreshReactiveCounters();
     return _database!;
   }
 
@@ -21,21 +23,145 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 2,
+      version: 7,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
   }
 
+  String _isoDateOffset(int daysFromNow) {
+    final dt = DateTime.now().add(Duration(days: daysFromNow));
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
-      await db.execute('ALTER TABLE usuarios ADD COLUMN refresh_token TEXT');
-      await db.execute('ALTER TABLE sync_queue ADD COLUMN documento_referencia TEXT');
+      try {
+        await db.execute('ALTER TABLE usuarios ADD COLUMN refresh_token TEXT');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE sync_queue ADD COLUMN documento_referencia TEXT');
+      } catch (_) {}
+    }
+    if (oldVersion < 3) {
+      try {
+        await db.execute("ALTER TABLE insumos ADD COLUMN bodega TEXT NOT NULL DEFAULT 'Bodega Central Moncopulli'");
+      } catch (_) {}
+    }
+    if (oldVersion < 4) {
+      try {
+        await db.execute('ALTER TABLE insumos ADD COLUMN stock_minimo REAL NOT NULL DEFAULT 30.0');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE insumos ADD COLUMN activo INTEGER NOT NULL DEFAULT 1');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE usuarios ADD COLUMN activo INTEGER NOT NULL DEFAULT 1');
+      } catch (_) {}
+      await _createBodegasAndAuditoriaTables(db);
+      await _seedBodegas(db);
+    }
+    if (oldVersion < 5) {
+      try {
+        await db.execute("ALTER TABLE usuarios ADD COLUMN estado_aprobacion TEXT NOT NULL DEFAULT 'APROBADO'");
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE sync_queue ADD COLUMN intentos INTEGER NOT NULL DEFAULT 0');
+      } catch (_) {}
+      await _createAnimalesTable(db);
+      await _seedAnimales(db);
+    }
+    if (oldVersion < 6) {
+      await db.delete('sync_queue');
+      await db.delete('auditoria_local');
+      await db.delete('usuarios', where: "estado_aprobacion = 'PENDIENTE'");
+      await _seedBodegas(db);
+      await _seedAnimales(db);
+      await _seedInitialData(db);
+    }
+    if (oldVersion < 7) {
+      // Migración v7: Metadatos FEFO (presentación, lote, fecha vencimiento, días resguardo leche)
+      // y trazabilidad ampliada en Kardex (stock_resultante, centro_costo, lote).
+      for (final ddl in [
+        'ALTER TABLE insumos ADD COLUMN presentacion TEXT',
+        'ALTER TABLE insumos ADD COLUMN lote TEXT',
+        'ALTER TABLE insumos ADD COLUMN fecha_vencimiento TEXT',
+        'ALTER TABLE insumos ADD COLUMN dias_resguardo_leche INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE sync_queue ADD COLUMN stock_resultante REAL',
+        'ALTER TABLE sync_queue ADD COLUMN centro_costo TEXT',
+        'ALTER TABLE sync_queue ADD COLUMN lote TEXT',
+      ]) {
+        try {
+          await db.execute(ddl);
+        } catch (_) {}
+      }
+      await _enrichExistingCatalogWithFefo(db);
     }
   }
 
+  Future<void> _enrichExistingCatalogWithFefo(Database db) async {
+    final seedList = _buildSeedInsumos();
+    for (final item in seedList) {
+      final rows = await db.query('insumos', where: 'id = ?', whereArgs: [item.id]);
+      if (rows.isEmpty) {
+        await db.insert('insumos', item.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+      } else {
+        await db.update(
+          'insumos',
+          {
+            'presentacion': rows.first['presentacion'] ?? item.presentacion,
+            'lote': rows.first['lote'] ?? item.lote,
+            'fecha_vencimiento': rows.first['fecha_vencimiento'] ?? item.fechaVencimiento,
+            'dias_resguardo_leche':
+                (rows.first['dias_resguardo_leche'] ?? 0) == 0 ? item.diasResguardoLeche : rows.first['dias_resguardo_leche'],
+          },
+          where: 'id = ?',
+          whereArgs: [item.id],
+        );
+      }
+    }
+  }
+
+  Future<void> _createBodegasAndAuditoriaTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bodegas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT NOT NULL UNIQUE,
+        sector TEXT NOT NULL,
+        responsable TEXT NOT NULL DEFAULT 'Administración Moncopulli',
+        activo INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS auditoria_local (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        titulo TEXT NOT NULL,
+        detalle TEXT NOT NULL,
+        usuario TEXT NOT NULL,
+        rol TEXT NOT NULL,
+        entidad TEXT NOT NULL,
+        accion TEXT NOT NULL,
+        fecha TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _createAnimalesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS animales (
+        diio TEXT PRIMARY KEY,
+        lote TEXT NOT NULL,
+        raza TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'ACTIVO'
+      )
+    ''');
+  }
+
   Future<void> _createDB(Database db, int version) async {
-    // 1. Tabla de Usuarios Locales (Caché de sesión)
     await db.execute('''
       CREATE TABLE usuarios (
         rut TEXT PRIMARY KEY,
@@ -44,11 +170,12 @@ class DatabaseHelper {
         pin_hash TEXT,
         token TEXT,
         refresh_token TEXT,
-        isGuest INTEGER NOT NULL DEFAULT 0
+        isGuest INTEGER NOT NULL DEFAULT 0,
+        activo INTEGER NOT NULL DEFAULT 1,
+        estado_aprobacion TEXT NOT NULL DEFAULT 'APROBADO'
       )
     ''');
 
-    // 2. Tabla de Insumos (Catálogo local para consulta sin señal)
     await db.execute('''
       CREATE TABLE insumos (
         id TEXT PRIMARY KEY,
@@ -57,12 +184,18 @@ class DatabaseHelper {
         categoria TEXT NOT NULL,
         descripcion TEXT,
         stock_actual REAL NOT NULL CHECK(stock_actual >= 0),
+        stock_minimo REAL NOT NULL DEFAULT 30.0,
         unidad_medida TEXT NOT NULL,
-        requires_diio INTEGER NOT NULL DEFAULT 0
+        requires_diio INTEGER NOT NULL DEFAULT 0,
+        bodega TEXT NOT NULL DEFAULT 'Bodega Central Moncopulli',
+        activo INTEGER NOT NULL DEFAULT 1,
+        presentacion TEXT,
+        lote TEXT,
+        fecha_vencimiento TEXT,
+        dias_resguardo_leche INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
-    // 3. Tabla de Cola de Sincronización (Offline-First e Idempotencia con UUID)
     await db.execute('''
       CREATE TABLE sync_queue (
         client_uuid TEXT PRIMARY KEY,
@@ -79,127 +212,487 @@ class DatabaseHelper {
         rut_usuario TEXT NOT NULL,
         sync_status TEXT NOT NULL DEFAULT 'PENDIENTE',
         server_id TEXT,
-        error_mensaje TEXT
+        error_mensaje TEXT,
+        intentos INTEGER NOT NULL DEFAULT 0,
+        stock_resultante REAL,
+        centro_costo TEXT,
+        lote TEXT
       )
     ''');
 
-    // Sembrar catálogo inicial de insumos de Agrícola Moncopulli
+    await _createBodegasAndAuditoriaTables(db);
+    await _createAnimalesTable(db);
+
+    await _seedBodegas(db);
+    await _seedAnimales(db);
     await _seedInitialData(db);
   }
 
-  Future<void> _seedInitialData(Database db) async {
-    final insumos = [
+  Future<void> refreshReactiveCounters({bool notifyVersion = false}) async {
+    try {
+      final db = _database;
+      if (db == null) return;
+      final pendingRes = await db.rawQuery(
+        "SELECT COUNT(*) as count FROM sync_queue WHERE sync_status IN ('PENDIENTE', 'ERROR')",
+      );
+      final pending = Sqflite.firstIntValue(pendingRes) ?? 0;
+      AgroDataBus.instance.setPendingSyncCount(pending);
+
+      final insumosRows = await db.query('insumos', where: 'activo = 1');
+      final insumos = insumosRows.map((e) => InsumoModel.fromMap(e)).toList();
+      final alerts = insumos.where((i) => i.bajoStock || i.tieneAlertaVencimiento).length;
+      AgroDataBus.instance.setActiveAlertsCount(alerts);
+
+      if (notifyVersion) {
+        AgroDataBus.instance.notifyDataChanged();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _seedBodegas(Database db) async {
+    final bodegas = [
+      {
+        'nombre': 'Bodega Central Moncopulli',
+        'sector': 'Sector Principal Puyehue',
+        'responsable': 'Administrador General',
+        'activo': 1,
+      },
+      {
+        'nombre': 'Bodega de Fertilizantes',
+        'sector': 'Sector Norte · Galpón Praderas',
+        'responsable': 'Asistente de Bodega',
+        'activo': 1,
+      },
+      {
+        'nombre': 'Bodega de Fitosanitarios',
+        'sector': 'Sector Químicos Certificados SAG',
+        'responsable': 'Asistente de Bodega',
+        'activo': 1,
+      },
+      {
+        'nombre': 'Bodega de Higiene y Sala',
+        'sector': 'Sala de Ordeña y Estanque Frío',
+        'responsable': 'Operario Lechería',
+        'activo': 1,
+      },
+      {
+        'nombre': 'Bodega Sanitaria y Medicamentos',
+        'sector': 'Clínica Veterinaria y Manga',
+        'responsable': 'Operario Sanitario',
+        'activo': 1,
+      },
+      {
+        'nombre': 'Bodega de Nutrición Animal',
+        'sector': 'Patio de Alimentación y Silos',
+        'responsable': 'Asistente de Bodega',
+        'activo': 1,
+      },
+      {
+        'nombre': 'Bodega de Repuestos y SAG',
+        'sector': 'Taller de Herramientas y Trazabilidad',
+        'responsable': 'Administrador General',
+        'activo': 1,
+      },
+    ];
+
+    for (var b in bodegas) {
+      await db.insert('bodegas', b, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  Future<void> _seedAnimales(Database db) async {
+    final animales = [
+      {
+        'diio': '152034871',
+        'lote': 'Lote Ordeña Alta Producción · Potrero Norte',
+        'raza': 'Holstein Friesian',
+        'estado': 'ACTIVO',
+      },
+      {
+        'diio': '123456789',
+        'lote': 'Lote Vaquillas Reemplazo · Sector Puyehue',
+        'raza': 'Jersey × Holstein',
+        'estado': 'ACTIVO',
+      },
+      {
+        'diio': '987654321',
+        'lote': 'Lote Vacas Secas Preparto · Manga Central',
+        'raza': 'Overo Negro',
+        'estado': 'ACTIVO',
+      },
+      {
+        'diio': '000000000',
+        'lote': 'Baja Histórica · Predio Moncopulli',
+        'raza': 'Holstein Friesian',
+        'estado': 'INACTIVO',
+      },
+    ];
+
+    for (var a in animales) {
+      await db.insert('animales', a, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  List<InsumoModel> _buildSeedInsumos() {
+    return [
       InsumoModel(
         id: '1',
-        codigo: 'INS-001',
-        nombre: 'Urea Granulada',
+        codigo: 'FER-0007',
+        nombre: 'Urea Granulada 46% N',
         categoria: 'Fertilizante',
-        descripcion: 'Fertilizante nitrogenado de alta pureza (46% N), ideal para el crecimiento de praderas y cultivos.',
+        descripcion: 'Fertilizante nitrogenado para aplicación estratégica post-pastoreo en praderas.',
         stockActual: 120.0,
+        stockMinimo: 50.0,
         unidadMedida: 'kg',
         requiresDiio: false,
+        bodega: 'Bodega de Fertilizantes',
+        presentacion: 'Saco 25 kg',
+        lote: 'URE-2608F',
+        fechaVencimiento: null,
       ),
       InsumoModel(
         id: '2',
-        codigo: 'INS-002',
-        nombre: 'Glifosato',
+        codigo: 'HER-0002',
+        nombre: 'Glifosato 480 SL',
         categoria: 'Herbicida',
-        descripcion: 'Herbicida sistémico no selectivo para control total de malezas previas a siembra.',
+        descripcion: 'Herbicida sistémico no selectivo para cero labranza y regeneración.',
         stockActual: 45.0,
+        stockMinimo: 50.0,
         unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Fitosanitarios',
+        presentacion: 'Bidón 20 L',
+        lote: 'GLI-2705A',
+        fechaVencimiento: _isoDateOffset(210),
       ),
       InsumoModel(
         id: '3',
-        codigo: 'INS-003',
-        nombre: 'Fosfato Diamónico',
+        codigo: 'FER-0003',
+        nombre: 'Fosfato Diamónico (DAP)',
         categoria: 'Fertilizante',
-        descripcion: 'Fuente concentrada de fósforo y nitrógeno para fertilización de siembra.',
+        descripcion: 'Fertilización de establecimiento para praderas y forrajeras.',
         stockActual: 200.0,
+        stockMinimo: 60.0,
         unidadMedida: 'kg',
         requiresDiio: false,
+        bodega: 'Bodega de Fertilizantes',
+        presentacion: 'Saco 25 kg',
+        lote: 'DAP-2607A',
+        fechaVencimiento: null,
       ),
       InsumoModel(
         id: '4',
-        codigo: 'INS-004',
-        nombre: 'Atrazina',
-        categoria: 'Herbicida',
-        descripcion: 'Herbicida selectivo para control de malezas en cultivo de maíz forrajero.',
-        stockActual: 28.0,
+        codigo: 'HIG-0004',
+        nombre: 'Detergente Alcalino Clorado CIP',
+        categoria: 'Higiene y Sala',
+        descripcion: 'Remoción de grasas y proteínas en circuito cerrado y estanque de frío.',
+        stockActual: 80.0,
+        stockMinimo: 30.0,
         unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Higiene y Sala',
+        presentacion: 'Bidón 20 L',
+        lote: 'ALC-2702B',
+        fechaVencimiento: _isoDateOffset(135),
       ),
       InsumoModel(
         id: '5',
-        codigo: 'INS-005',
-        nombre: 'Sulfato de Amonio',
-        categoria: 'Fertilizante',
-        descripcion: 'Fertilizante con aporte de nitrógeno amoniacal y azufre disponible.',
-        stockActual: 150.0,
-        unidadMedida: 'kg',
+        codigo: 'HIG-0005',
+        nombre: 'Detergente Ácido Desincrustante CIP',
+        categoria: 'Higiene y Sala',
+        descripcion: 'Eliminación de piedra de leche y depósitos minerales en tuberías de ordeña.',
+        stockActual: 25.0,
+        stockMinimo: 30.0,
+        unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Higiene y Sala',
+        presentacion: 'Bidón 20 L',
+        lote: 'CIP-2609B',
+        fechaVencimiento: _isoDateOffset(24),
       ),
       InsumoModel(
         id: '6',
-        codigo: 'INS-006',
-        nombre: '2,4-D',
-        categoria: 'Herbicida',
-        descripcion: 'Herbicida hormonal selectivo para malezas de hoja ancha en pasturas.',
+        codigo: 'HIG-0006',
+        nombre: 'Sellador de Pezón Post-Dipping (Yodo)',
+        categoria: 'Higiene y Sala',
+        descripcion: 'Sellador barrera con emolientes para prevención de mastitis post-ordeña.',
         stockActual: 60.0,
+        stockMinimo: 25.0,
         unidadMedida: 'L',
         requiresDiio: false,
+        bodega: 'Bodega de Higiene y Sala',
+        presentacion: 'Bidón 20 L',
+        lote: 'YOD-2701D',
+        fechaVencimiento: _isoDateOffset(115),
       ),
       InsumoModel(
         id: '7',
-        codigo: 'INS-007',
-        nombre: 'Cloruro de Potasio',
-        categoria: 'Fertilizante',
-        descripcion: 'Aporte de potasio soluble para vigor de pastoreo en lechería.',
-        stockActual: 300.0,
-        unidadMedida: 'kg',
-        requiresDiio: false,
-      ),
-      InsumoModel(
-        id: '8',
-        codigo: 'INS-008',
-        nombre: 'Mancozeb',
-        categoria: 'Fungicida',
-        descripcion: 'Fungicida protector de amplio espectro para prevención de hongos foliares.',
-        stockActual: 75.0,
-        unidadMedida: 'kg',
-        requiresDiio: false,
-      ),
-      InsumoModel(
-        id: '9',
-        codigo: 'INS-009',
+        codigo: 'FAR-0007',
         nombre: 'Cefalexina Lactancia (Mastitis)',
         categoria: 'Sanitario Animal',
         descripcion: 'Antibiótico intramamario para control de mastitis clínica. Requiere DIIO obligatorio.',
-        stockActual: 40.0,
+        stockActual: 12.0,
+        stockMinimo: 25.0,
         unidadMedida: 'dosis',
         requiresDiio: true,
+        bodega: 'Bodega Sanitaria y Medicamentos',
+        presentacion: 'Jeringa intramamaria 10 ml',
+        lote: 'CEF-2611A',
+        fechaVencimiento: _isoDateOffset(14),
+        diasResguardoLeche: 4,
+      ),
+      InsumoModel(
+        id: '8',
+        codigo: 'FAR-0008',
+        nombre: 'Cloxacilina Benzatina (Terapia de Secado)',
+        categoria: 'Sanitario Animal',
+        descripcion: 'Antibiótico intramamario para vacas preñadas al cese de ordeña. Exige DIIO.',
+        stockActual: 60.0,
+        stockMinimo: 20.0,
+        unidadMedida: 'dosis',
+        requiresDiio: true,
+        bodega: 'Bodega Sanitaria y Medicamentos',
+        presentacion: 'Caja 24 jeringas 10 ml',
+        lote: 'CLO-2703A',
+        fechaVencimiento: _isoDateOffset(165),
+        diasResguardoLeche: 30,
+      ),
+      InsumoModel(
+        id: '9',
+        codigo: 'SAL-0003',
+        nombre: 'Sales Minerales Magnesianas 25 kg',
+        categoria: 'Nutrición Animal',
+        descripcion: 'Previene la hipomagnesemia (tetania de pastoreo) en vacas lecheras.',
+        stockActual: 500.0,
+        stockMinimo: 100.0,
+        unidadMedida: 'kg',
+        requiresDiio: false,
+        bodega: 'Bodega de Nutrición Animal',
+        presentacion: 'Saco 25 kg',
+        lote: 'SAL-2704M',
+        fechaVencimiento: _isoDateOffset(185),
+      ),
+      InsumoModel(
+        id: '10',
+        codigo: 'SAG-0010',
+        nombre: 'Aretes SAG Oficiales DIIO con RFID',
+        categoria: 'Identificación y SAG',
+        descripcion: 'Identificador individual oficial tipo botón/paleta con chip transpondedor HDX.',
+        stockActual: 150.0,
+        stockMinimo: 50.0,
+        unidadMedida: 'unidades',
+        requiresDiio: true,
+        bodega: 'Bodega de Repuestos y SAG',
+        presentacion: 'Pack 25 pares RFID',
+        lote: 'SAG-2026-01',
+        fechaVencimiento: null,
+      ),
+      InsumoModel(
+        id: '11',
+        codigo: 'NUT-0011',
+        nombre: 'Bolos Ruminales de Calcio y Magnesio',
+        categoria: 'Nutrición Animal',
+        descripcion: 'Suplemento mineral intraruminal de liberación sostenida para vacas recién paridas.',
+        stockActual: 40.0,
+        stockMinimo: 50.0,
+        unidadMedida: 'unidades',
+        requiresDiio: false,
+        bodega: 'Bodega Central Moncopulli',
+        presentacion: 'Caja 12 bolos',
+        lote: 'BOL-2612E',
+        fechaVencimiento: _isoDateOffset(19),
+      ),
+      InsumoModel(
+        id: '12',
+        codigo: 'FAR-0012',
+        nombre: 'Ivermectina 1 % · 500 ml',
+        categoria: 'Sanitario Animal',
+        descripcion: 'Endectocida inyectable para control de parásitos internos y externos. Exige DIIO.',
+        stockActual: 24.0,
+        stockMinimo: 10.0,
+        unidadMedida: 'frascos',
+        requiresDiio: true,
+        bodega: 'Bodega Sanitaria y Medicamentos',
+        presentacion: 'Frasco 500 ml',
+        lote: 'IVE-2512C',
+        fechaVencimiento: _isoDateOffset(-3),
+        diasResguardoLeche: 28,
       ),
     ];
+  }
 
+  Future<void> _seedInitialData(Database db) async {
+    final insumos = _buildSeedInsumos();
     for (var insumo in insumos) {
       await db.insert('insumos', insumo.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
     }
 
-    // Usuario demo precargado
-    await db.insert('usuarios', {
-      'rut': '14.821.903-K',
-      'nombre': 'Operario Agrícola Moncopulli',
-      'rol': 'Operario de Campo',
-      'pin_hash': '123456', // En producción se almacena con hash Argon2id/Bcrypt
-      'token': null,
-      'isGuest': 0,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    final usuariosBase = [
+      {
+        'rut': '14.821.903-K',
+        'nombre': 'María Soto · Operaria Moncopulli',
+        'rol': 'OPERARIO',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+        'activo': 1,
+        'estado_aprobacion': 'APROBADO',
+      },
+      {
+        'rut': '15.111.222-3',
+        'nombre': 'Administrador General AgroStock',
+        'rol': 'ADMINISTRADOR',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+        'activo': 1,
+        'estado_aprobacion': 'APROBADO',
+      },
+      {
+        'rut': '16.222.333-4',
+        'nombre': 'Rosa Vera · Bodeguera Moncopulli',
+        'rol': 'ASISTENTE_BODEGA',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+        'activo': 1,
+        'estado_aprobacion': 'APROBADO',
+      },
+      {
+        'rut': '17.333.444-5',
+        'nombre': 'Pedro Muñoz · Operario Sanitario',
+        'rol': 'OPERARIO_SANITARIO',
+        'pin_hash': '123456',
+        'token': null,
+        'isGuest': 0,
+        'activo': 1,
+        'estado_aprobacion': 'APROBADO',
+      },
+    ];
+
+    for (var u in usuariosBase) {
+      await db.insert('usuarios', u, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
   }
 
-  // --- Operaciones de Insumos ---
-  Future<List<InsumoModel>> getAllInsumos() async {
+  Future<void> limpiarDatosTransaccionalesLocales({bool vaciarCatalogoProductos = false}) async {
     final db = await instance.database;
-    final result = await db.query('insumos', orderBy: 'nombre ASC');
+    await db.delete('sync_queue');
+    await db.delete('auditoria_local');
+    await db.delete(
+      'usuarios',
+      where: "rut NOT IN ('14.821.903-K', '15.111.222-3', '16.222.333-4', '17.333.444-5')",
+    );
+    if (vaciarCatalogoProductos) {
+      await db.delete('insumos');
+    } else {
+      await _seedInitialData(db);
+    }
+    await _seedBodegas(db);
+    await _seedAnimales(db);
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  // --- Operaciones del Maestro de Animales (DIIO) ---
+  String normalizeDiioDigits(String raw) {
+    final cleaned = raw.toUpperCase().replaceAll('CL-', '').replaceAll(RegExp(r'[^0-9]'), '');
+    return cleaned;
+  }
+
+  String formatDiioDisplay(String raw) {
+    final digits = normalizeDiioDigits(raw);
+    if (digits.length == 9) {
+      return '${digits.substring(0, 3)} ${digits.substring(3, 6)} ${digits.substring(6, 9)}';
+    }
+    return raw.trim();
+  }
+
+  Future<Map<String, dynamic>?> buscarAnimalPorDiio(String rawDiio) async {
+    final db = await instance.database;
+    final digits = normalizeDiioDigits(rawDiio);
+    if (digits.isEmpty) return null;
+    final res = await db.query('animales', where: 'diio = ?', whereArgs: [digits]);
+    if (res.isNotEmpty) return res.first;
+    return null;
+  }
+
+  Future<List<Map<String, dynamic>>> getAllAnimales() async {
+    final db = await instance.database;
+    return await db.query('animales', orderBy: 'estado ASC, diio ASC');
+  }
+
+  Future<List<SyncTransactionModel>> getMovimientosPorDiio(String rawDiio) async {
+    final db = await instance.database;
+    final digits = normalizeDiioDigits(rawDiio);
+    final formatted = formatDiioDisplay(digits);
+    final all = await db.query('sync_queue', orderBy: 'fecha_local DESC');
+    return all
+        .map((e) => SyncTransactionModel.fromMap(e))
+        .where((tx) {
+          if (tx.diio == null) return false;
+          final txDigits = normalizeDiioDigits(tx.diio!);
+          return txDigits == digits || tx.diio == formatted;
+        })
+        .toList();
+  }
+
+  /// Calcula en forma 100% offline los animales que están actualmente
+  /// en Período de Resguardo de Leche (patrón internacional Herdwatch/AgriWebb).
+  Future<List<Map<String, dynamic>>> getAnimalesEnResguardoLeche() async {
+    final db = await instance.database;
+    final movs = await db.query('sync_queue', where: 'diio IS NOT NULL', orderBy: 'fecha_local DESC');
+    if (movs.isEmpty) return [];
+
+    final insumosList = await getAllInsumos(includeInactive: true);
+    final insumoMap = {for (final i in insumosList) i.id: i};
+    final now = DateTime.now();
+
+    final activos = <String, Map<String, dynamic>>{};
+    for (final row in movs) {
+      final tx = SyncTransactionModel.fromMap(row);
+      if (tx.diio == null || tx.diio!.trim().isEmpty || !tx.isSalida) continue;
+      final insumo = insumoMap[tx.insumoId];
+      if (insumo == null || insumo.diasResguardoLeche <= 0) continue;
+
+      DateTime? fechaAplicacion;
+      try {
+        fechaAplicacion = DateTime.parse(tx.fechaLocal).toLocal();
+      } catch (_) {}
+      if (fechaAplicacion == null) continue;
+
+      final finResguardo = fechaAplicacion.add(Duration(days: insumo.diasResguardoLeche));
+      final horasRestantes = finResguardo.difference(now).inHours;
+      if (horasRestantes <= 0) continue;
+
+      final diasRestantes = (horasRestantes / 24).ceil();
+      final digits = normalizeDiioDigits(tx.diio!);
+      final existing = activos[digits];
+      if (existing == null || (existing['dias_restantes'] as int) < diasRestantes) {
+        activos[digits] = {
+          'diio': formatDiioDisplay(digits),
+          'diio_digits': digits,
+          'insumo_nombre': insumo.nombre,
+          'dias_restantes': diasRestantes,
+          'dias_totales': insumo.diasResguardoLeche,
+          'fin_resguardo': finResguardo,
+          'fecha_aplicacion': fechaAplicacion,
+        };
+      }
+    }
+
+    final list = activos.values.toList();
+    list.sort((a, b) => (a['dias_restantes'] as int).compareTo(b['dias_restantes'] as int));
+    return list;
+  }
+
+  // --- Operaciones de Insumos (CRUD Completo + FEFO) ---
+  Future<List<InsumoModel>> getAllInsumos({bool includeInactive = false}) async {
+    final db = await instance.database;
+    final result = await db.query(
+      'insumos',
+      where: includeInactive ? null : 'activo = 1',
+      orderBy: 'nombre ASC',
+    );
     return result.map((e) => InsumoModel.fromMap(e)).toList();
   }
 
@@ -212,16 +705,180 @@ class DatabaseHelper {
     return null;
   }
 
+  Future<List<InsumoModel>> getInsumosBajoStock() async {
+    final all = await getAllInsumos();
+    final low = all.where((i) => i.bajoStock).toList();
+    // Ordenar críticos / agotados primero
+    low.sort((a, b) => a.nivelStockRatio.compareTo(b.nivelStockRatio));
+    return low;
+  }
+
+  /// Devuelve insumos vencidos o próximos a vencer (< 30 días) ordenados por regla FEFO.
+  Future<List<InsumoModel>> getInsumosConAlertaVencimiento() async {
+    final all = await getAllInsumos();
+    final list = all.where((i) => i.tieneAlertaVencimiento).toList();
+    list.sort((a, b) => (a.diasParaVencer ?? 9999).compareTo(b.diasParaVencer ?? 9999));
+    return list;
+  }
+
+  /// Devuelve todos los insumos que poseen fecha de vencimiento ordenados por FEFO.
+  Future<List<InsumoModel>> getInsumosOrdenadosFefo() async {
+    final all = await getAllInsumos();
+    final withExp = all.where((i) => i.fechaVencimientoDate != null).toList();
+    withExp.sort((a, b) => (a.diasParaVencer ?? 9999).compareTo(b.diasParaVencer ?? 9999));
+    return withExp;
+  }
+
+  Future<List<SyncTransactionModel>> getMovimientosPorInsumo(String insumoId) async {
+    final db = await instance.database;
+    final result = await db.query(
+      'sync_queue',
+      where: 'insumo_id = ?',
+      whereArgs: [insumoId],
+      orderBy: 'fecha_local DESC',
+      limit: 20,
+    );
+    return result.map((e) => SyncTransactionModel.fromMap(e)).toList();
+  }
+
+  Future<InsumoModel> crearInsumoLocal({
+    required String codigo,
+    required String nombre,
+    required String categoria,
+    required String descripcion,
+    required double stockInicial,
+    required double stockMinimo,
+    required String unidadMedida,
+    required bool requiresDiio,
+    required String bodega,
+    String? presentacion,
+    String? lote,
+    String? fechaVencimiento,
+    int diasResguardoLeche = 0,
+    String usuarioNombre = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    final all = await db.query('insumos');
+    int maxId = 12;
+    for (var row in all) {
+      final parsed = int.tryParse(row['id']?.toString() ?? '') ?? 0;
+      if (parsed > maxId) maxId = parsed;
+    }
+    final newId = (maxId + 1).toString();
+    final cleanCodigo = codigo.trim().isEmpty
+        ? 'INS-${newId.padLeft(3, '0')}'
+        : codigo.trim().toUpperCase();
+
+    final nuevo = InsumoModel(
+      id: newId,
+      codigo: cleanCodigo,
+      nombre: nombre.trim(),
+      categoria: categoria,
+      descripcion: descripcion.trim().isEmpty
+          ? '$categoria almacenado en $bodega.'
+          : descripcion.trim(),
+      stockActual: stockInicial,
+      stockMinimo: stockMinimo,
+      unidadMedida: unidadMedida,
+      requiresDiio: requiresDiio,
+      bodega: bodega,
+      activo: true,
+      presentacion: (presentacion != null && presentacion.trim().isNotEmpty) ? presentacion.trim() : null,
+      lote: (lote != null && lote.trim().isNotEmpty) ? lote.trim().toUpperCase() : null,
+      fechaVencimiento:
+          (fechaVencimiento != null && fechaVencimiento.trim().isNotEmpty) ? fechaVencimiento.trim() : null,
+      diasResguardoLeche: diasResguardoLeche,
+    );
+
+    await db.insert('insumos', nuevo.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    await registrarAuditoriaLocal(
+      titulo: 'Creaste ${nuevo.nombre}',
+      detalle: '${nuevo.codigo} • Stock inicial: ${nuevo.stockActual.toInt()} ${nuevo.unidadMedida} en ${nuevo.bodega}',
+      usuario: usuarioNombre,
+      entidad: 'producto',
+      accion: 'CREAR_PRODUCTO',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+    return nuevo;
+  }
+
+  Future<void> actualizarInsumoLocal(
+    InsumoModel insumo, {
+    String usuarioNombre = 'Administrador',
+    String? motivoAuditoria,
+  }) async {
+    final db = await instance.database;
+    await db.update(
+      'insumos',
+      insumo.toMap(),
+      where: 'id = ?',
+      whereArgs: [insumo.id],
+    );
+    await registrarAuditoriaLocal(
+      titulo: motivoAuditoria ?? 'Actualizaste ${insumo.nombre}',
+      detalle: '${insumo.codigo} • Stock: ${insumo.stockActual.toInt()} ${insumo.unidadMedida} (Mín: ${insumo.stockMinimo.toInt()}) • ${insumo.bodega}',
+      usuario: usuarioNombre,
+      entidad: 'producto',
+      accion: 'ACTUALIZAR_PRODUCTO',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  Future<void> eliminarInsumoLocal(
+    String insumoId, {
+    bool hardDelete = false,
+    String usuarioNombre = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    final target = await getInsumoById(insumoId);
+    if (hardDelete) {
+      await db.delete('insumos', where: 'id = ?', whereArgs: [insumoId]);
+    } else {
+      await db.update(
+        'insumos',
+        {'activo': 0},
+        where: 'id = ?',
+        whereArgs: [insumoId],
+      );
+    }
+    await registrarAuditoriaLocal(
+      titulo: 'Archivaste ${target?.nombre ?? "un producto"}',
+      detalle: 'Código ${target?.codigo ?? insumoId} dado de baja del catálogo activo',
+      usuario: usuarioNombre,
+      entidad: 'producto',
+      accion: 'ELIMINAR_PRODUCTO',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  Future<void> restaurarInsumoLocal(String insumoId, {String usuarioNombre = 'Administrador'}) async {
+    final db = await instance.database;
+    final target = await getInsumoById(insumoId);
+    await db.update(
+      'insumos',
+      {'activo': 1},
+      where: 'id = ?',
+      whereArgs: [insumoId],
+    );
+    await registrarAuditoriaLocal(
+      titulo: 'Reactivaste ${target?.nombre ?? "un producto"}',
+      detalle: 'Código ${target?.codigo ?? insumoId} restaurado al catálogo activo',
+      usuario: usuarioNombre,
+      entidad: 'producto',
+      accion: 'REACTIVAR_PRODUCTO',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
   // Descuento local inmediato con validación estricta de no negatividad
   Future<bool> descontarStockLocal(String insumoId, double cantidad) async {
     final db = await instance.database;
-    return await db.transaction((txn) async {
+    final ok = await db.transaction((txn) async {
       final insumoData = await txn.query('insumos', where: 'id = ?', whereArgs: [insumoId]);
       if (insumoData.isEmpty) return false;
 
       final stockActual = (insumoData.first['stock_actual'] as num).toDouble();
       if (stockActual < cantidad) {
-        // Regla crítica de negocio: Bloqueo de stock negativo
         return false;
       }
 
@@ -234,38 +891,377 @@ class DatabaseHelper {
       );
       return true;
     });
+    if (ok) {
+      await refreshReactiveCounters(notifyVersion: true);
+    }
+    return ok;
   }
 
-  // Suma local inmediata para ingresos autorizados
-  Future<bool> sumarStockLocal(String insumoId, double cantidad) async {
+  // Suma local inmediata para ingresos autorizados (y actualiza lote/vencimiento si se informa)
+  Future<bool> sumarStockLocal(
+    String insumoId,
+    double cantidad, {
+    String? nuevaBodega,
+    String? nuevoLote,
+    String? nuevaFechaVencimiento,
+  }) async {
     final db = await instance.database;
-    return await db.transaction((txn) async {
+    final ok = await db.transaction((txn) async {
       final insumoData = await txn.query('insumos', where: 'id = ?', whereArgs: [insumoId]);
       if (insumoData.isEmpty) return false;
       final stockActual = (insumoData.first['stock_actual'] as num).toDouble();
+      final updateMap = <String, Object?>{
+        'stock_actual': stockActual + cantidad,
+      };
+      if (nuevaBodega != null && nuevaBodega.trim().isNotEmpty) {
+        updateMap['bodega'] = nuevaBodega.trim();
+      }
+      if (nuevoLote != null && nuevoLote.trim().isNotEmpty) {
+        updateMap['lote'] = nuevoLote.trim().toUpperCase();
+      }
+      if (nuevaFechaVencimiento != null && nuevaFechaVencimiento.trim().isNotEmpty) {
+        updateMap['fecha_vencimiento'] = nuevaFechaVencimiento.trim();
+      }
       await txn.update(
         'insumos',
-        {'stock_actual': stockActual + cantidad},
+        updateMap,
         where: 'id = ?',
         whereArgs: [insumoId],
       );
       return true;
     });
+    if (ok) {
+      await refreshReactiveCounters(notifyVersion: true);
+    }
+    return ok;
+  }
+
+  /// Traspaso interno entre bodegas físicas del predio Moncopulli.
+  Future<bool> registrarTraspasoBodegaLocal({
+    required InsumoModel insumo,
+    required String bodegaDestino,
+    required double cantidad,
+    required String rutUsuario,
+    required String usuarioNombre,
+    String observacion = '',
+  }) async {
+    final db = await instance.database;
+    final origenShort = insumo.bodega.replaceAll('Bodega ', '');
+    final destinoShort = bodegaDestino.replaceAll('Bodega ', '');
+
+    await db.update(
+      'insumos',
+      {'bodega': bodegaDestino},
+      where: 'id = ?',
+      whereArgs: [insumo.id],
+    );
+
+    final tx = SyncTransactionModel(
+      insumoId: insumo.id,
+      insumoCodigo: insumo.codigo,
+      insumoNombre: insumo.nombre,
+      tipoMovimiento: 'TRASPASO',
+      cantidad: cantidad,
+      unidadMedida: insumo.unidadMedida,
+      observacion: observacion.trim().isEmpty
+          ? '$origenShort → $destinoShort'
+          : '$origenShort → $destinoShort · ${observacion.trim()}',
+      centroCosto: destinoShort,
+      lote: insumo.lote,
+      stockResultante: insumo.stockActual,
+      rutUsuario: rutUsuario,
+      // Traspaso interno local: ya queda registrado en SQLite y Auditoría sin bloquear el batch de EGRESO/INGRESO
+      syncStatus: 'SINCRONIZADO',
+      serverId: 'LOCAL-TRASPASO',
+    );
+
+    await db.insert('sync_queue', tx.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    await registrarAuditoriaLocal(
+      titulo: 'Traspaso de ${insumo.nombre}',
+      detalle: '$origenShort → $destinoShort (${cantidad.toInt()} ${insumo.unidadMedida})',
+      usuario: usuarioNombre,
+      entidad: 'bodega',
+      accion: 'TRASPASO_BODEGA',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+    return true;
+  }
+
+  Future<bool> ajustarStockDirectoLocal({
+    required String insumoId,
+    required double nuevoStock,
+    required String motivo,
+    String usuarioNombre = 'Administrador',
+  }) async {
+    if (nuevoStock < 0) return false;
+    final db = await instance.database;
+    final actual = await getInsumoById(insumoId);
+    if (actual == null) return false;
+
+    final diff = nuevoStock - actual.stockActual;
+    await db.update(
+      'insumos',
+      {'stock_actual': nuevoStock},
+      where: 'id = ?',
+      whereArgs: [insumoId],
+    );
+
+    final diffSign = diff >= 0 ? '+${diff.toInt()}' : '${diff.toInt()}';
+    await registrarAuditoriaLocal(
+      titulo: 'Ajustaste stock de ${actual.nombre} ($diffSign ${actual.unidadMedida})',
+      detalle: 'Había ${actual.stockActual.toInt()} → Quedaron ${nuevoStock.toInt()} ${actual.unidadMedida} • Motivo: $motivo',
+      usuario: usuarioNombre,
+      entidad: 'movimiento',
+      accion: 'AJUSTE_INVENTARIO',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+    return true;
+  }
+
+  // --- Operaciones de Bodegas (CRUD) ---
+  Future<List<Map<String, dynamic>>> getAllBodegas() async {
+    final db = await instance.database;
+    return await db.query('bodegas', where: 'activo = 1', orderBy: 'id ASC');
+  }
+
+  Future<void> crearBodegaLocal({
+    required String nombre,
+    required String sector,
+    String responsable = 'Administrador General',
+    String usuarioNombre = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    await db.insert(
+      'bodegas',
+      {
+        'nombre': nombre.trim(),
+        'sector': sector.trim(),
+        'responsable': responsable.trim(),
+        'activo': 1,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await registrarAuditoriaLocal(
+      titulo: 'Creaste bodega ${nombre.trim()}',
+      detalle: 'Sector: ${sector.trim()} • Resp: ${responsable.trim()}',
+      usuario: usuarioNombre,
+      entidad: 'bodega',
+      accion: 'CREAR_BODEGA',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  Future<void> actualizarBodegaLocal({
+    required int id,
+    required String nombreAntiguo,
+    required String nombreNuevo,
+    required String sector,
+    required String responsable,
+    String usuarioNombre = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    await db.update(
+      'bodegas',
+      {
+        'nombre': nombreNuevo.trim(),
+        'sector': sector.trim(),
+        'responsable': responsable.trim(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (nombreAntiguo != nombreNuevo.trim()) {
+      await db.update(
+        'insumos',
+        {'bodega': nombreNuevo.trim()},
+        where: 'bodega = ?',
+        whereArgs: [nombreAntiguo],
+      );
+    }
+    await registrarAuditoriaLocal(
+      titulo: 'Actualizaste bodega ${nombreNuevo.trim()}',
+      detalle: 'Sector: ${sector.trim()} • Resp: ${responsable.trim()}',
+      usuario: usuarioNombre,
+      entidad: 'bodega',
+      accion: 'ACTUALIZAR_BODEGA',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  Future<void> eliminarBodegaLocal(int id, String nombreBodega, {String usuarioNombre = 'Administrador'}) async {
+    final db = await instance.database;
+    await db.update('bodegas', {'activo': 0}, where: 'id = ?', whereArgs: [id]);
+    await registrarAuditoriaLocal(
+      titulo: 'Desactivaste bodega $nombreBodega',
+      detalle: 'Ubicación archivada del selector activo',
+      usuario: usuarioNombre,
+      entidad: 'bodega',
+      accion: 'ELIMINAR_BODEGA',
+    );
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  // --- Operaciones de Usuarios Locales y Aprobación (CRUD Admin) ---
+  Future<List<Map<String, dynamic>>> getAllUsuariosLocales() async {
+    final db = await instance.database;
+    return await db.query(
+      'usuarios',
+      where: "isGuest = 0 AND (estado_aprobacion = 'APROBADO' OR estado_aprobacion IS NULL)",
+      orderBy: 'nombre ASC',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getUsuariosPendientesAprobacion() async {
+    final db = await instance.database;
+    return await db.query(
+      'usuarios',
+      where: "estado_aprobacion = 'PENDIENTE'",
+      orderBy: 'rut ASC',
+    );
+  }
+
+  Future<void> registrarSolicitudCuentaLocal({
+    required String rut,
+    required String nombre,
+    required String rol,
+    required String pin,
+  }) async {
+    final db = await instance.database;
+    await db.insert(
+      'usuarios',
+      {
+        'rut': rut.trim(),
+        'nombre': nombre.trim(),
+        'rol': rol,
+        'pin_hash': pin.trim(),
+        'isGuest': 0,
+        'activo': 0,
+        'estado_aprobacion': 'PENDIENTE',
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await registrarAuditoriaLocal(
+      titulo: 'Solicitud de cuenta registrada',
+      detalle: '${nombre.trim()} (${rut.trim()}) solicitó rol $rol',
+      usuario: nombre.trim(),
+      rol: rol,
+      entidad: 'usuario',
+      accion: 'SOLICITUD_REGISTRO',
+    );
+  }
+
+  Future<void> resolverAprobacionUsuario({
+    required String rut,
+    required bool aprobar,
+    String usuarioAdmin = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    if (aprobar) {
+      await db.update(
+        'usuarios',
+        {'activo': 1, 'estado_aprobacion': 'APROBADO'},
+        where: 'rut = ?',
+        whereArgs: [rut],
+      );
+      await registrarAuditoriaLocal(
+        titulo: 'Aprobaste cuenta $rut',
+        detalle: 'Acceso habilitado para operar en terreno',
+        usuario: usuarioAdmin,
+        entidad: 'usuario',
+        accion: 'APROBAR_USUARIO',
+      );
+    } else {
+      await db.delete('usuarios', where: 'rut = ?', whereArgs: [rut]);
+      await registrarAuditoriaLocal(
+        titulo: 'Rechazaste solicitud $rut',
+        detalle: 'Solicitud de cuenta descartada por administración',
+        usuario: usuarioAdmin,
+        entidad: 'usuario',
+        accion: 'RECHAZAR_USUARIO',
+      );
+    }
+  }
+
+  Future<void> guardarUsuarioLocal({
+    required String rut,
+    required String nombre,
+    required String rol,
+    String pin = '123456',
+    bool activo = true,
+    String usuarioAdmin = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    await db.insert(
+      'usuarios',
+      {
+        'rut': rut.trim(),
+        'nombre': nombre.trim(),
+        'rol': rol,
+        'pin_hash': pin.trim(),
+        'isGuest': 0,
+        'activo': activo ? 1 : 0,
+        'estado_aprobacion': 'APROBADO',
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await registrarAuditoriaLocal(
+      titulo: 'Actualizaste acceso de ${nombre.trim()}',
+      detalle: 'RUT: ${rut.trim()} • Rol: $rol • ${activo ? "Activo" : "Inactivo"}',
+      usuario: usuarioAdmin,
+      entidad: 'usuario',
+      accion: 'GESTION_USUARIO',
+    );
+  }
+
+  // --- Operaciones de Auditoría Local ---
+  Future<void> registrarAuditoriaLocal({
+    required String titulo,
+    required String detalle,
+    String usuario = 'Administrador',
+    String rol = 'ADMINISTRADOR',
+    String entidad = 'producto',
+    String accion = 'ACTUALIZAR_PRODUCTO',
+  }) async {
+    final db = await instance.database;
+    await db.insert('auditoria_local', {
+      'titulo': titulo,
+      'detalle': detalle,
+      'usuario': usuario,
+      'rol': rol,
+      'entidad': entidad,
+      'accion': accion,
+      'fecha': DateTime.now().toIso8601String(),
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getAuditoriaReciente({int limit = 25}) async {
+    final db = await instance.database;
+    return await db.query('auditoria_local', orderBy: 'id DESC', limit: limit);
   }
 
   // --- Operaciones de Cola de Sincronización (Offline Queue) ---
   Future<void> encolarTransaccion(SyncTransactionModel tx) async {
     final db = await instance.database;
     await db.insert('sync_queue', tx.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    await refreshReactiveCounters(notifyVersion: true);
   }
 
   Future<List<SyncTransactionModel>> getTransaccionesPendientes() async {
     final db = await instance.database;
     final result = await db.query(
       'sync_queue',
-      where: 'sync_status = ?',
-      whereArgs: ['PENDIENTE'],
+      where: "sync_status IN ('PENDIENTE', 'ERROR')",
       orderBy: 'fecha_local ASC',
+    );
+    return result.map((e) => SyncTransactionModel.fromMap(e)).toList();
+  }
+
+  Future<List<SyncTransactionModel>> getTransaccionesConError() async {
+    final db = await instance.database;
+    final result = await db.query(
+      'sync_queue',
+      where: "sync_status = 'ERROR'",
+      orderBy: 'fecha_local DESC',
     );
     return result.map((e) => SyncTransactionModel.fromMap(e)).toList();
   }
@@ -279,7 +1275,7 @@ class DatabaseHelper {
   Future<int> countTransaccionesPendientes() async {
     final db = await instance.database;
     final result = await db.rawQuery(
-      "SELECT COUNT(*) as count FROM sync_queue WHERE sync_status = 'PENDIENTE'",
+      "SELECT COUNT(*) as count FROM sync_queue WHERE sync_status IN ('PENDIENTE', 'ERROR')",
     );
     return Sqflite.firstIntValue(result) ?? 0;
   }
@@ -296,18 +1292,15 @@ class DatabaseHelper {
       where: 'client_uuid = ?',
       whereArgs: [clientUuid],
     );
+    await refreshReactiveCounters(notifyVersion: true);
   }
 
   Future<void> marcarTransaccionError(String clientUuid, String error) async {
     final db = await instance.database;
-    await db.update(
-      'sync_queue',
-      {
-        'sync_status': 'ERROR',
-        'error_mensaje': error,
-      },
-      where: 'client_uuid = ?',
-      whereArgs: [clientUuid],
+    await db.rawUpdate(
+      "UPDATE sync_queue SET sync_status = 'ERROR', error_mensaje = ?, intentos = MIN(5, COALESCE(intentos, 0) + 1) WHERE client_uuid = ?",
+      [error, clientUuid],
     );
+    await refreshReactiveCounters(notifyVersion: true);
   }
 }
