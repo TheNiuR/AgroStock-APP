@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/agro_header.dart';
 import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
+import '../../services/auth_service.dart';
 import '../../services/sync_service.dart';
 import 'admin_ingreso_insumo_screen.dart';
 import 'admin_inventario_crud_screen.dart';
@@ -565,6 +566,12 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                         height: 44,
                         child: ElevatedButton(
                           onPressed: () async {
+                            if (AuthService.instance.hasRemoteSession) {
+                              await SyncService.instance.resolverAprobacionUsuarioRemota(
+                                idUsuarioOIdentificador: rut,
+                                aprobar: true,
+                              );
+                            }
                             await DatabaseHelper.instance.resolverAprobacionUsuario(rut: rut, aprobar: true);
                             await _loadAdminData();
                             if (mounted) {
@@ -586,6 +593,12 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                         height: 44,
                         child: OutlinedButton(
                           onPressed: () async {
+                            if (AuthService.instance.hasRemoteSession) {
+                              await SyncService.instance.resolverAprobacionUsuarioRemota(
+                                idUsuarioOIdentificador: rut,
+                                aprobar: false,
+                              );
+                            }
                             await DatabaseHelper.instance.resolverAprobacionUsuario(rut: rut, aprobar: false);
                             await _loadAdminData();
                           },

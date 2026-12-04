@@ -39,6 +39,8 @@ class Permission(str, Enum):
     CONFIGURAR_STOCK_MINIMO = "configurar_stock_minimo"
     CONSULTAR_BITACORA_GLOBAL = "consultar_bitacora_global"
     CONSULTAR_MOVIMIENTOS_PROPIOS = "consultar_movimientos_propios"
+    TRASPASO_BODEGA = "traspaso_bodega"
+    RESET_SISTEMA = "reset_sistema"
 
 
 # Matriz RBAC oficial (Sección 8.3 del informe)
@@ -48,6 +50,8 @@ ROLE_PERMISSIONS: dict[str, set[Permission]] = {
         Permission.EGRESO_DIIO,
         Permission.INGRESO_DOCUMENTO,
         Permission.AJUSTE_STOCK,
+        Permission.TRASPASO_BODEGA,
+        Permission.RESET_SISTEMA,
         Permission.GESTION_PRODUCTOS,
         Permission.GESTION_USUARIOS,
         Permission.CONFIGURAR_STOCK_MINIMO,
@@ -57,6 +61,7 @@ ROLE_PERMISSIONS: dict[str, set[Permission]] = {
     RoleName.ASISTENTE_BODEGA.value: {
         Permission.EGRESO_GENERAL,
         Permission.INGRESO_DOCUMENTO,
+        Permission.TRASPASO_BODEGA,
         Permission.CONSULTAR_MOVIMIENTOS_PROPIOS,
     },
     RoleName.OPERARIO.value: {

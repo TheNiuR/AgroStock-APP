@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import logging
 
 from fastapi import Depends, FastAPI, Request, status
@@ -8,7 +9,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import get_settings
-from backend.database import get_db
+from backend.database import get_db, get_session_maker
+from backend.mongo_outbox import process_outbox_pending
 from backend.routers import admin, auth, insumos, movimientos
 from backend.seed import init_db_and_seed
 
@@ -18,7 +20,31 @@ logger = logging.getLogger("agrostock.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db_and_seed()
-    yield
+    settings = get_settings()
+    worker: asyncio.Task | None = None
+    if settings.MONGODB_URI and settings.ENV != "test":
+        worker = asyncio.create_task(_outbox_worker(settings.OUTBOX_POLL_INTERVAL_SECONDS))
+    try:
+        yield
+    finally:
+        if worker is not None:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+
+
+async def _outbox_worker(interval: int) -> None:
+    """Procesa periódicamente el outbox pendiente hacia MongoDB con sesión propia."""
+    interval = max(1, int(interval))
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            async with get_session_maker()() as session:
+                await process_outbox_pending(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Fallo en worker de outbox (%s); se reintentará.", type(exc).__name__)
 
 
 def create_app() -> FastAPI:
@@ -33,7 +59,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
-        allow_credentials=True,
+        allow_credentials="*" not in settings.CORS_ORIGINS,
         allow_methods=["*"],
         allow_headers=["*"],
     )

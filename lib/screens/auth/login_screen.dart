@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/agro_header.dart';
 import '../../core/widgets/agro_ui_components.dart';
 import '../../services/auth_service.dart';
+import '../../services/sync_service.dart';
 import '../home/main_navigation_screen.dart';
 import 'widgets/agrostock_logo.dart';
 
@@ -220,6 +221,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           );
                           return;
                         }
+                        final remoto = await SyncService.instance.solicitarCuentaRemota(
+                          rut: rutCtrl.text,
+                          nombre: nombreCtrl.text,
+                          rol: rolSolicitado,
+                          pin: pinCtrl.text,
+                        );
                         await DatabaseHelper.instance.registrarSolicitudCuentaLocal(
                           rut: rutCtrl.text,
                           nombre: nombreCtrl.text,
@@ -229,8 +236,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         if (ctx.mounted) Navigator.of(ctx).pop();
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Solicitud enviada · Pendiente de aprobación del Administrador.'),
+                            SnackBar(
+                              content: Text(remoto.ok
+                                  ? 'Solicitud enviada · Pendiente de aprobación del Administrador.'
+                                  : 'Solicitud guardada localmente · ${remoto.message}'),
                               backgroundColor: AppColors.emeraldDark,
                             ),
                           );

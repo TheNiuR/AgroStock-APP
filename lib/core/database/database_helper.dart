@@ -3,6 +3,7 @@ import 'package:path/path.dart';
 import '../../models/insumo_model.dart';
 import '../../models/sync_transaction_model.dart';
 import '../state/agro_data_bus.dart';
+import '../../services/auth_service.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
@@ -23,7 +24,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 8,
+      version: 9,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -110,6 +111,38 @@ class DatabaseHelper {
       try {
         await db.execute("UPDATE insumos SET synced = 0 WHERE CAST(id AS INTEGER) > 12");
       } catch (_) {}
+    }
+    if (oldVersion < 9) {
+      // Migración v9: traspasos con bodega_destino, tokens fuera de SQLite, PIN con PBKDF2 y RUT únicos.
+      try {
+        await db.execute('ALTER TABLE sync_queue ADD COLUMN bodega_destino TEXT');
+      } catch (_) {}
+      await db.update('usuarios', {'token': null, 'refresh_token': null});
+      await _migrateUsuariosV9(db);
+    }
+  }
+
+  Future<void> _migrateUsuariosV9(Database db) async {
+    final auth = AuthService.instance;
+    final rows = await db.query('usuarios');
+    final seen = <String, String>{}; // rut normalizado -> rut almacenado conservado
+    for (final row in rows) {
+      final rut = row['rut']?.toString() ?? '';
+      final norm = auth.normalizeRut(rut);
+      if (seen.containsKey(norm)) {
+        await db.delete('usuarios', where: 'rut = ?', whereArgs: [rut]);
+        continue;
+      }
+      seen[norm] = rut;
+      final pinHash = row['pin_hash']?.toString();
+      if (pinHash != null && RegExp(r'^\d{6}$').hasMatch(pinHash)) {
+        await db.update(
+          'usuarios',
+          {'pin_hash': auth.hashLocalPin(norm, pinHash)},
+          where: 'rut = ?',
+          whereArgs: [rut],
+        );
+      }
     }
   }
 
@@ -228,7 +261,8 @@ class DatabaseHelper {
         intentos INTEGER NOT NULL DEFAULT 0,
         stock_resultante REAL,
         centro_costo TEXT,
-        lote TEXT
+        lote TEXT,
+        bodega_destino TEXT
       )
     ''');
 
@@ -559,7 +593,7 @@ class DatabaseHelper {
         'rut': '14.821.903-K',
         'nombre': 'María Soto · Operaria Moncopulli',
         'rol': 'OPERARIO',
-        'pin_hash': '123456',
+        'pin_hash': null, // se reemplaza por hash PBKDF2 al insertar
         'token': null,
         'isGuest': 0,
         'activo': 1,
@@ -569,7 +603,7 @@ class DatabaseHelper {
         'rut': '15.111.222-3',
         'nombre': 'Administrador General AgroStock',
         'rol': 'ADMINISTRADOR',
-        'pin_hash': '123456',
+        'pin_hash': null, // se reemplaza por hash PBKDF2 al insertar
         'token': null,
         'isGuest': 0,
         'activo': 1,
@@ -579,7 +613,7 @@ class DatabaseHelper {
         'rut': '16.222.333-4',
         'nombre': 'Rosa Vera · Bodeguera Moncopulli',
         'rol': 'ASISTENTE_BODEGA',
-        'pin_hash': '123456',
+        'pin_hash': null, // se reemplaza por hash PBKDF2 al insertar
         'token': null,
         'isGuest': 0,
         'activo': 1,
@@ -589,7 +623,7 @@ class DatabaseHelper {
         'rut': '17.333.444-5',
         'nombre': 'Pedro Muñoz · Operario Sanitario',
         'rol': 'OPERARIO_SANITARIO',
-        'pin_hash': '123456',
+        'pin_hash': null, // se reemplaza por hash PBKDF2 al insertar
         'token': null,
         'isGuest': 0,
         'activo': 1,
@@ -598,7 +632,12 @@ class DatabaseHelper {
     ];
 
     for (var u in usuariosBase) {
-      await db.insert('usuarios', u, conflictAlgorithm: ConflictAlgorithm.replace);
+      final row = Map<String, Object?>.from(u);
+      row['pin_hash'] = AuthService.instance.hashLocalPin(
+        AuthService.instance.normalizeRut(row['rut'] as String),
+        '123456',
+      );
+      await db.insert('usuarios', row, conflictAlgorithm: ConflictAlgorithm.replace);
     }
   }
 
@@ -1099,9 +1138,10 @@ class DatabaseHelper {
       lote: insumo.lote,
       stockResultante: insumo.stockActual,
       rutUsuario: rutUsuario,
-      // Traspaso interno local: ya queda registrado en SQLite y Auditoría sin bloquear el batch de EGRESO/INGRESO
-      syncStatus: 'SINCRONIZADO',
-      serverId: 'LOCAL-TRASPASO',
+      // Traspaso: se encola como PENDIENTE para sincronizar con el servidor (tipo TRASPASO + bodega_destino)
+      syncStatus: 'PENDIENTE',
+      serverId: null,
+      bodegaDestino: bodegaDestino,
     );
 
     await db.insert('sync_queue', tx.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
@@ -1138,7 +1178,7 @@ class DatabaseHelper {
     );
 
     // Encolar movimiento AJUSTE para que el conteo físico se sincronice con PostgreSQL/Supabase
-    if (encolarSync && nuevoStock > 0) {
+    if (encolarSync && nuevoStock >= 0) {
       final tx = SyncTransactionModel(
         insumoId: actual.id,
         insumoCodigo: actual.codigo,
@@ -1283,7 +1323,7 @@ class DatabaseHelper {
         'rut': rut.trim(),
         'nombre': nombre.trim(),
         'rol': rol,
-        'pin_hash': pin.trim(),
+        'pin_hash': AuthService.instance.hashLocalPin(AuthService.instance.normalizeRut(rut), pin.trim()),
         'isGuest': 0,
         'activo': 0,
         'estado_aprobacion': 'PENDIENTE',
@@ -1347,7 +1387,7 @@ class DatabaseHelper {
         'rut': rut.trim(),
         'nombre': nombre.trim(),
         'rol': rol,
-        'pin_hash': pin.trim(),
+        'pin_hash': AuthService.instance.hashLocalPin(AuthService.instance.normalizeRut(rut), pin.trim()),
         'isGuest': 0,
         'activo': activo ? 1 : 0,
         'estado_aprobacion': 'APROBADO',

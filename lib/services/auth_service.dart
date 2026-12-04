@@ -1,13 +1,22 @@
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 import '../core/constants/api_constants.dart';
 import '../core/database/database_helper.dart';
 import '../models/user_model.dart';
+import 'secure_token_store.dart';
 
 class AuthService {
   static final AuthService instance = AuthService._init();
   AuthService._init();
+
+  static const String _pbkdf2Prefix = 'pbkdf2_sha256';
+  static const int _pbkdf2Iterations = 10000;
+  static const int _pbkdf2KeyLength = 32;
+  static const int _saltLength = 16;
 
   UserModel? _currentUser;
   UserModel? get currentUser => _currentUser;
@@ -23,18 +32,76 @@ class AuthService {
     return headers;
   }
 
-  /// Hash determinista ligero (sin almacenar el PIN literal en texto plano en SQLite).
-  String hashLocalPin(String cleanRut, String pin) {
-    final raw = utf8.encode('agrostock_v1:$cleanRut:$pin');
-    int h1 = 0x811c9dc5;
-    int h2 = 0x9e3779b9;
-    for (final b in raw) {
-      h1 ^= b;
-      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
-      h2 ^= (b + ((h1 >> 3) & 0xFF));
-      h2 = (h2 * 0x85ebca6b) & 0xFFFFFFFF;
+  /// RUT sin puntos ni guiones, en mayúsculas.
+  String normalizeRut(String rut) =>
+      rut.replaceAll('.', '').replaceAll('-', '').trim().toUpperCase();
+
+  static String _toHex(List<int> bytes) =>
+      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+  static List<int> _fromHex(String hex) {
+    final out = <int>[];
+    for (var i = 0; i + 1 < hex.length; i += 2) {
+      out.add(int.parse(hex.substring(i, i + 2), radix: 16));
     }
-    return 'h1_${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+    return out;
+  }
+
+  Uint8List _pbkdf2(List<int> password, List<int> salt, int iterations, int length) {
+    final hmac = Hmac(sha256, password);
+    final blocks = (length / 32).ceil();
+    final result = BytesBuilder();
+    for (var block = 1; block <= blocks; block++) {
+      final blockIdx = [
+        (block >> 24) & 0xff,
+        (block >> 16) & 0xff,
+        (block >> 8) & 0xff,
+        block & 0xff,
+      ];
+      var u = hmac.convert([...salt, ...blockIdx]).bytes;
+      final t = List<int>.from(u);
+      for (var i = 1; i < iterations; i++) {
+        u = hmac.convert(u).bytes;
+        for (var j = 0; j < t.length; j++) {
+          t[j] ^= u[j];
+        }
+      }
+      result.add(t);
+    }
+    return Uint8List.fromList(result.toBytes().sublist(0, length));
+  }
+
+  List<int> _material(String cleanRut, String pin) =>
+      utf8.encode('${normalizeRut(cleanRut)}:$pin');
+
+  /// Genera 'pbkdf2_sha256$10000$<saltHex>$<hashHex>' con salt aleatorio.
+  String hashLocalPin(String cleanRut, String pin) {
+    final rnd = Random.secure();
+    final salt = List<int>.generate(_saltLength, (_) => rnd.nextInt(256));
+    final dk = _pbkdf2(_material(cleanRut, pin), salt, _pbkdf2Iterations, _pbkdf2KeyLength);
+    return '$_pbkdf2Prefix\$$_pbkdf2Iterations\$${_toHex(salt)}\$${_toHex(dk)}';
+  }
+
+  /// Verifica el PIN contra un hash almacenado (comparación en tiempo constante).
+  bool verifyLocalPin(String cleanRut, String pin, String? storedHash) {
+    if (storedHash == null) return false;
+    final parts = storedHash.split('\$');
+    if (parts.length != 4 || parts[0] != _pbkdf2Prefix) return false;
+    final iterations = int.tryParse(parts[1]);
+    if (iterations == null || iterations <= 0) return false;
+    try {
+      final salt = _fromHex(parts[2]);
+      final expected = _fromHex(parts[3]);
+      if (expected.isEmpty) return false;
+      final dk = _pbkdf2(_material(cleanRut, pin), salt, iterations, expected.length);
+      var diff = dk.length ^ expected.length;
+      for (var i = 0; i < dk.length && i < expected.length; i++) {
+        diff |= dk[i] ^ expected[i];
+      }
+      return diff == 0;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<UserModel> loginAsGuest() async {
@@ -48,8 +115,7 @@ class AuthService {
     required String rut,
     required String pin,
   }) async {
-    final cleanRut = rut.replaceAll('.', '').replaceAll('-', '').trim().toUpperCase();
-    final hashedPin = hashLocalPin(cleanRut, pin);
+    final cleanRut = normalizeRut(rut);
 
     // 1. Intentar autenticación remota con FastAPI para obtener JWT válido
     try {
@@ -69,17 +135,30 @@ class AuthService {
         final user = UserModel.fromJson(data);
         _currentUser = user;
 
-        // Guardar sesión en SQLite (PIN hasheado + tokens) para operación offline posterior
+        await SecureTokenStore.instance.saveTokens(
+          user.rut,
+          accessToken: user.token,
+          refreshToken: user.refreshToken,
+        );
+
+        // Guardar sesión en SQLite (PIN hasheado, sin tokens) para operación offline posterior
         final db = await DatabaseHelper.instance.database;
+        final existing = await db.query('usuarios');
+        for (final row in existing) {
+          final r = row['rut']?.toString() ?? '';
+          if (normalizeRut(r) == cleanRut && r != user.rut) {
+            await db.delete('usuarios', where: 'rut = ?', whereArgs: [r]);
+          }
+        }
         await db.insert(
           'usuarios',
           {
             'rut': user.rut,
             'nombre': user.nombre,
             'rol': user.rol,
-            'pin_hash': hashedPin,
-            'token': user.token,
-            'refresh_token': user.refreshToken,
+            'pin_hash': hashLocalPin(cleanRut, pin),
+            'token': null,
+            'refresh_token': null,
             'isGuest': 0,
             'activo': 1,
             'estado_aprobacion': 'APROBADO',
@@ -115,67 +194,33 @@ class AuthService {
       // Ante fallo de red o timeout en terreno, procedemos con autenticación offline SQLite
     }
 
-    // 2. Autenticación Offline-First desde SQLite (soporta hash nuevo y migración desde texto plano previo)
+    // 2. Autenticación Offline-First desde SQLite (solo hash PBKDF2)
     final db = await DatabaseHelper.instance.database;
-    final results = await db.query(
-      'usuarios',
-      where:
-          'REPLACE(REPLACE(rut, ".", ""), "-", "") = ? AND (pin_hash = ? OR pin_hash = ?) AND activo = 1',
-      whereArgs: [cleanRut, hashedPin, pin],
-    );
-
-    if (results.isNotEmpty) {
-      final user = UserModel.fromMap(results.first);
+    final rows = await db.query('usuarios', where: 'activo = 1');
+    for (final row in rows) {
+      if (normalizeRut(row['rut']?.toString() ?? '') != cleanRut) continue;
+      if (!verifyLocalPin(cleanRut, pin, row['pin_hash']?.toString())) continue;
+      final base = UserModel.fromMap(row);
+      final user = UserModel(
+        rut: base.rut,
+        nombre: base.nombre,
+        rol: base.rol,
+        token: await SecureTokenStore.instance.readAccessToken(base.rut),
+        refreshToken: await SecureTokenStore.instance.readRefreshToken(base.rut),
+        isGuest: base.isGuest,
+      );
       _currentUser = user;
       return user;
-    }
-
-    // 3. Contingencia offline si la app aún no tenía caché previa
-    if (pin == '123456') {
-      if (cleanRut.startsWith('15111222')) {
-        final admin = UserModel(
-          rut: '15.111.222-3',
-          nombre: 'Administrador General AgroStock',
-          rol: 'ADMINISTRADOR',
-          token: null,
-        );
-        _currentUser = admin;
-        return admin;
-      } else if (cleanRut.startsWith('16222333')) {
-        final asistente = UserModel(
-          rut: '16.222.333-4',
-          nombre: 'Asistente de Bodega',
-          rol: 'ASISTENTE_BODEGA',
-          token: null,
-        );
-        _currentUser = asistente;
-        return asistente;
-      } else if (cleanRut.startsWith('17333444')) {
-        final opSanitario = UserModel(
-          rut: '17.333.444-5',
-          nombre: 'Operario Sanitario Moncopulli',
-          rol: 'OPERARIO_SANITARIO',
-          token: null,
-        );
-        _currentUser = opSanitario;
-        return opSanitario;
-      } else if (cleanRut.startsWith('14821903')) {
-        final offlineUser = UserModel(
-          rut: '14.821.903-K',
-          nombre: 'Operario Moncopulli (Offline)',
-          rol: 'OPERARIO',
-          token: null,
-        );
-        _currentUser = offlineUser;
-        return offlineUser;
-      }
     }
 
     throw Exception('Credenciales incorrectas o PIN de 6 dígitos no válido.');
   }
 
   Future<bool> refreshSession() async {
-    final refresh = _currentUser?.refreshToken;
+    var refresh = _currentUser?.refreshToken;
+    if ((refresh == null || refresh.isEmpty) && _currentUser != null) {
+      refresh = await SecureTokenStore.instance.readRefreshToken(_currentUser!.rut);
+    }
     if (refresh == null || refresh.isEmpty) return false;
 
     try {
@@ -191,12 +236,10 @@ class AuthService {
         final data = jsonDecode(response.body);
         final updated = UserModel.fromJson(data);
         _currentUser = updated;
-        final db = await DatabaseHelper.instance.database;
-        await db.update(
-          'usuarios',
-          {'token': updated.token, 'refresh_token': updated.refreshToken},
-          where: 'REPLACE(REPLACE(rut, ".", ""), "-", "") = ?',
-          whereArgs: [updated.rut.replaceAll('.', '').replaceAll('-', '').trim().toUpperCase()],
+        await SecureTokenStore.instance.saveTokens(
+          updated.rut,
+          accessToken: updated.token,
+          refreshToken: updated.refreshToken,
         );
         return true;
       }
@@ -205,9 +248,13 @@ class AuthService {
   }
 
   Future<void> logout() async {
-    final refresh = _currentUser?.refreshToken;
+    final user = _currentUser;
+    final refresh = user?.refreshToken;
     final headers = authHeaders;
     _currentUser = null;
+    if (user != null && !user.isGuest) {
+      await SecureTokenStore.instance.clearTokens(user.rut);
+    }
     if (refresh != null && refresh.isNotEmpty) {
       try {
         await http

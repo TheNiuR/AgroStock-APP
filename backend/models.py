@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    Numeric,
     String,
     Text,
 )
@@ -36,6 +37,12 @@ class Rol(Base):
 
 class Usuario(Base):
     __tablename__ = "usuario"
+    __table_args__ = (
+        CheckConstraint(
+            "estado_aprobacion IN ('PENDIENTE', 'APROBADO', 'RECHAZADO')",
+            name="ck_usuario_estado_aprobacion",
+        ),
+    )
 
     id_usuario: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     id_rol: Mapped[int] = mapped_column(ForeignKey("rol.id_rol"), nullable=False)
@@ -43,6 +50,7 @@ class Usuario(Base):
     nombre_completo: Mapped[str] = mapped_column(String(120), nullable=False)
     pin_hash: Mapped[str] = mapped_column(Text, nullable=False)
     activo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    estado_aprobacion: Mapped[str] = mapped_column(String(20), nullable=False, default="APROBADO")
     failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -80,8 +88,8 @@ class Producto(Base):
     codigo_sku: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)
     descripcion: Mapped[str] = mapped_column(String(180), nullable=False)
     detalle_tecnico: Mapped[str | None] = mapped_column(Text, nullable=True)
-    stock_actual: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    stock_minimo: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    stock_actual: Mapped[float] = mapped_column(Numeric(14, 3, asdecimal=False), nullable=False, default=0.0)
+    stock_minimo: Mapped[float] = mapped_column(Numeric(14, 3, asdecimal=False), nullable=False, default=0.0)
     unidad_medida: Mapped[str] = mapped_column(String(20), nullable=False)
     activo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
@@ -112,8 +120,11 @@ class Proveedor(Base):
 class Movimiento(Base):
     __tablename__ = "movimiento"
     __table_args__ = (
-        CheckConstraint("tipo_operacion IN ('INGRESO', 'EGRESO', 'AJUSTE')", name="ck_movimiento_tipo"),
-        CheckConstraint("cantidad > 0", name="ck_movimiento_cantidad_pos"),
+        CheckConstraint("tipo_operacion IN ('INGRESO', 'EGRESO', 'AJUSTE', 'TRASPASO')", name="ck_movimiento_tipo"),
+        CheckConstraint(
+            "(cantidad > 0) OR (tipo_operacion = 'AJUSTE' AND cantidad >= 0)",
+            name="ck_movimiento_cantidad_pos",
+        ),
         CheckConstraint(
             "estado_sincronizacion IN ('RECIBIDO', 'PROCESADO', 'RECHAZADO')",
             name="ck_movimiento_estado_sync",
@@ -130,8 +141,9 @@ class Movimiento(Base):
     id_producto: Mapped[int] = mapped_column(ForeignKey("producto.id_producto"), nullable=False)
     id_animal: Mapped[str | None] = mapped_column(ForeignKey("animal.id_animal"), nullable=True)
     id_proveedor: Mapped[int | None] = mapped_column(ForeignKey("proveedor.id_proveedor"), nullable=True)
+    id_bodega_destino: Mapped[int | None] = mapped_column(ForeignKey("bodega.id_bodega"), nullable=True)
     tipo_operacion: Mapped[str] = mapped_column(String(12), nullable=False)
-    cantidad: Mapped[float] = mapped_column(Float, nullable=False)
+    cantidad: Mapped[float] = mapped_column(Numeric(14, 3, asdecimal=False), nullable=False)
     requiere_diio: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     documento_referencia: Mapped[str | None] = mapped_column(String(100), nullable=True)
     observacion: Mapped[str | None] = mapped_column(Text, nullable=True)

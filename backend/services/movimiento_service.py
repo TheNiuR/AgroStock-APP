@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.models import (
     Animal,
+    Bodega,
     Movimiento,
     Producto,
     Proveedor,
@@ -87,6 +88,12 @@ async def procesar_movimiento_transaccional(
             detail=f"El perfil '{role_name}' no tiene permiso para realizar ajustes de stock.",
         )
 
+    if tipo_op == "TRASPASO" and not has_permission(role_name, Permission.TRASPASO_BODEGA):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"El perfil '{role_name}' no tiene permiso para realizar traspasos entre bodegas.",
+        )
+
     if tipo_op == "INGRESO" and not (item.documento_referencia and item.documento_referencia.strip()):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -121,6 +128,7 @@ async def procesar_movimiento_transaccional(
 
     requiere_diio = bool(producto.categoria.exige_trazabilidad)
     stock_disponible = float(producto.stock_actual)
+    bodega_origen_id = producto.id_bodega
 
     # 4. Verificar permiso sanitario y DIIO si la categoría exige trazabilidad
     animal_id: str | None = None
@@ -172,6 +180,33 @@ async def procesar_movimiento_transaccional(
                 detail="Proveedor no encontrado o inactivo.",
             )
 
+    # Traspaso: resolver bodega destino (por id o nombre)
+    bodega_destino_id: int | None = None
+    if tipo_op == "TRASPASO":
+        if item.id_bodega_destino is None and not (item.bodega_destino and item.bodega_destino.strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El traspaso requiere id_bodega_destino o bodega_destino.",
+            )
+        if item.id_bodega_destino is not None:
+            bod_stmt = select(Bodega).where(Bodega.id_bodega == item.id_bodega_destino)
+        else:
+            bod_stmt = select(Bodega).where(
+                Bodega.nombre_ubicacion == item.bodega_destino.strip()
+            )
+        bod_dest = (await db.execute(bod_stmt)).scalars().first()
+        if not bod_dest:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="La bodega destino no existe.",
+            )
+        if not bod_dest.activo:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="La bodega destino está inactiva.",
+            )
+        bodega_destino_id = bod_dest.id_bodega
+
     # 5. Actualización condicional atómica de stock (evita condiciones de carrera y stock negativo)
     if tipo_op == "EGRESO":
         upd = (
@@ -195,6 +230,12 @@ async def procesar_movimiento_transaccional(
             .values(stock_actual=Producto.stock_actual + item.cantidad)
         )
         await db.execute(upd)
+    elif tipo_op == "TRASPASO":
+        await db.execute(
+            update(Producto)
+            .where(Producto.id_producto == prod_id)
+            .values(id_bodega=bodega_destino_id)
+        )
     elif tipo_op == "AJUSTE":
         upd = (
             update(Producto)
@@ -210,6 +251,7 @@ async def procesar_movimiento_transaccional(
         id_producto=prod_id,
         id_animal=animal_id,
         id_proveedor=item.id_proveedor,
+        id_bodega_destino=bodega_destino_id,
         tipo_operacion=tipo_op,
         cantidad=item.cantidad,
         requiere_diio=requiere_diio and tipo_op == "EGRESO",
@@ -223,17 +265,24 @@ async def procesar_movimiento_transaccional(
     await db.flush()
 
     # 7. Auditoría y Outbox documental en la misma transacción
+    audit_detalle = {
+        "id_producto": prod_id,
+        "cantidad": item.cantidad,
+        "requiere_diio": mov.requiere_diio,
+        "diio": diio_resuelto,
+    }
+    if tipo_op == "AJUSTE":
+        audit_detalle["stock_anterior"] = stock_disponible
+        audit_detalle["stock_nuevo"] = float(item.cantidad)
+    if tipo_op == "TRASPASO":
+        audit_detalle["id_bodega_origen"] = bodega_origen_id
+        audit_detalle["id_bodega_destino"] = bodega_destino_id
     audit = RegistroAuditoria(
         id_usuario=user_id,
         accion=f"MOVIMIENTO_{tipo_op}",
         entidad="movimiento",
         id_entidad=mov.id_movimiento,
-        detalle={
-            "id_producto": prod_id,
-            "cantidad": item.cantidad,
-            "requiere_diio": mov.requiere_diio,
-            "diio": diio_resuelto,
-        },
+        detalle=audit_detalle,
     )
     db.add(audit)
 

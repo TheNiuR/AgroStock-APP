@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS usuario (
   nombre_completo VARCHAR(120) NOT NULL,
   pin_hash TEXT NOT NULL,
   activo BOOLEAN NOT NULL DEFAULT TRUE,
+  estado_aprobacion VARCHAR(20) NOT NULL DEFAULT 'APROBADO'
+    CHECK (estado_aprobacion IN ('PENDIENTE','APROBADO','RECHAZADO')),
   failed_attempts INTEGER NOT NULL DEFAULT 0,
   locked_until TIMESTAMPTZ,
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -66,15 +68,17 @@ CREATE TABLE IF NOT EXISTS movimiento (
   id_producto BIGINT NOT NULL REFERENCES producto(id_producto),
   id_animal UUID NULL REFERENCES animal(id_animal),
   id_proveedor BIGINT NULL REFERENCES proveedor(id_proveedor),
+  id_bodega_destino BIGINT NULL REFERENCES bodega(id_bodega),
   tipo_operacion VARCHAR(12) NOT NULL
-    CHECK (tipo_operacion IN ('INGRESO','EGRESO','AJUSTE')),
-  cantidad NUMERIC(14,3) NOT NULL CHECK (cantidad > 0),
+    CHECK (tipo_operacion IN ('INGRESO','EGRESO','AJUSTE','TRASPASO')),
+  cantidad NUMERIC(14,3) NOT NULL
+    CHECK ((cantidad > 0) OR (tipo_operacion = 'AJUSTE' AND cantidad >= 0)),
   requiere_diio BOOLEAN NOT NULL DEFAULT FALSE,
   documento_referencia VARCHAR(100),
   observacion TEXT,
   fecha_hora_cliente TIMESTAMPTZ,
   recibido_en TIMESTAMPTZ NOT NULL DEFAULT now(),
-  estado_sincronizacion VARCHAR(16) NOT NULL DEFAULT 'RECIBIDO'
+  estado_sincronizacion VARCHAR(16) NOT NULL DEFAULT 'PROCESADO'
     CHECK (estado_sincronizacion IN ('RECIBIDO','PROCESADO','RECHAZADO')),
   CONSTRAINT ck_movimiento_diio CHECK (NOT requiere_diio OR id_animal IS NOT NULL)
 );
@@ -115,3 +119,8 @@ CREATE INDEX IF NOT EXISTS idx_movimiento_fecha ON movimiento(recibido_en DESC);
 CREATE INDEX IF NOT EXISTS idx_movimiento_producto_fecha ON movimiento(id_producto, recibido_en DESC);
 CREATE INDEX IF NOT EXISTS idx_movimiento_usuario_fecha ON movimiento(id_usuario, recibido_en DESC);
 CREATE INDEX IF NOT EXISTS idx_outbox_estado_fecha ON sync_outbox(estado, creado_en);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version VARCHAR(60) PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

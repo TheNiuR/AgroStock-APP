@@ -465,6 +465,110 @@ class SyncService {
     }
   }
 
+  /// Solicitud pública de cuenta (sin Authorization); queda PENDIENTE de aprobación admin.
+  Future<ApiActionResult> solicitarCuentaRemota({
+    required String rut,
+    required String nombre,
+    required String rol,
+    required String pin,
+  }) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('${ApiConstants.baseUrl}${ApiConstants.registerRequest}'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'identificador': AuthService.instance.normalizeRut(rut),
+              'nombre_completo': nombre.trim(),
+              'pin': pin.trim(),
+              'nombre_rol': rol,
+            }),
+          )
+          .timeout(const Duration(seconds: 7));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return ApiActionResult(
+          ok: true,
+          statusCode: resp.statusCode,
+          message: 'Solicitud enviada al servidor.',
+        );
+      }
+      String detail = 'Servidor respondió HTTP ${resp.statusCode}.';
+      try {
+        final err = jsonDecode(resp.body);
+        if (err is Map && err['detail'] != null) detail = err['detail'].toString();
+      } catch (_) {}
+      return ApiActionResult(ok: false, statusCode: resp.statusCode, message: detail);
+    } catch (_) {
+      return ApiActionResult(ok: false, message: 'Sin conexión: solicitud guardada solo localmente.');
+    }
+  }
+
+  /// Aprueba/rechaza una solicitud pendiente en el servidor. Acepta id_usuario numérico
+  /// o el identificador (RUT); en este último caso lo resuelve vía GET pendientes.
+  Future<ApiActionResult> resolverAprobacionUsuarioRemota({
+    required String idUsuarioOIdentificador,
+    required bool aprobar,
+  }) async {
+    try {
+      var id = idUsuarioOIdentificador.trim();
+      if (int.tryParse(id) == null) {
+        final target = AuthService.instance.normalizeRut(id);
+        final listResp = await _sendAuthorized(
+          (h) => http
+              .get(
+                Uri.parse('${ApiConstants.baseUrl}${ApiConstants.adminUsuariosPendientes}'),
+                headers: h,
+              )
+              .timeout(const Duration(seconds: 7)),
+        );
+        if (listResp.statusCode != 200) {
+          return ApiActionResult(
+            ok: false,
+            statusCode: listResp.statusCode,
+            message: 'No se pudo consultar solicitudes pendientes (HTTP ${listResp.statusCode}).',
+          );
+        }
+        final decoded = jsonDecode(listResp.body);
+        final list = decoded is List ? decoded : (decoded is Map ? (decoded['usuarios'] ?? decoded['items'] ?? []) : []);
+        String? found;
+        for (final item in list) {
+          if (item is! Map) continue;
+          final ident = AuthService.instance.normalizeRut(
+            (item['identificador'] ?? item['rut'] ?? '').toString(),
+          );
+          if (ident == target) {
+            found = (item['id_usuario'] ?? item['id'])?.toString();
+            break;
+          }
+        }
+        if (found == null) {
+          return ApiActionResult(ok: false, statusCode: 404, message: 'Solicitud no encontrada en el servidor.');
+        }
+        id = found;
+      }
+
+      final resp = await _sendAuthorized(
+        (h) => http
+            .post(
+              Uri.parse('${ApiConstants.baseUrl}${ApiConstants.adminUsuarios}/$id/aprobar'),
+              headers: h,
+              body: jsonEncode({'aprobar': aprobar}),
+            )
+            .timeout(const Duration(seconds: 7)),
+      );
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return ApiActionResult(ok: true, statusCode: resp.statusCode, message: 'Solicitud resuelta en servidor.');
+      }
+      return ApiActionResult(
+        ok: false,
+        statusCode: resp.statusCode,
+        message: 'Servidor respondió HTTP ${resp.statusCode}.',
+      );
+    } catch (_) {
+      return ApiActionResult(ok: false, message: 'Sin conexión con el servidor.');
+    }
+  }
+
   /// Ejecuta POST administrativo (sync-supabase / reset-transacciones) con refresco de token.
   Future<ApiActionResult> postAdminAction(String endpointPath) async {
     try {

@@ -1,7 +1,9 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.config import get_settings
 from backend.database import Base, get_engine, get_session_maker
+from backend.migrations import run_schema_migrations
 from backend.models import Animal, Bodega, Categoria, Producto, Proveedor, Rol, Usuario
 from backend.security import RoleName, hash_pin, normalize_rut
 from backend.supabase_mirror import fire_and_forget_supabase, is_supabase_enabled, sync_all_to_supabase
@@ -11,6 +13,7 @@ async def init_db_and_seed() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await run_schema_migrations(engine)
 
     session_maker = get_session_maker()
     async with session_maker() as db:
@@ -45,6 +48,8 @@ async def seed_initial_data(db: AsyncSession) -> None:
         ("162223334", "Asistente de Bodega", RoleName.ASISTENTE_BODEGA.value, "123456"),
         ("173334445", "Operario Sanitario", RoleName.OPERARIO_SANITARIO.value, "123456"),
     ]
+    if not get_settings().SEED_DEMO_USERS:
+        users_data = []
     for ident, nombre, rol_name, pin in users_data:
         norm = normalize_rut(ident)
         res = await db.execute(select(Usuario).where(Usuario.identificador == norm))
@@ -56,6 +61,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
                     nombre_completo=nombre,
                     pin_hash=hash_pin(pin),
                     activo=True,
+                    estado_aprobacion="APROBADO",
                 )
             )
 
@@ -110,7 +116,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
         ("INS-006", "2,4-D", "Herbicida", "Herbicida hormonal selectivo para pasturas.", 60.0, 15.0, "L", "Bodega Central Moncopulli"),
         ("INS-007", "Cloruro de Potasio", "Fertilizante", "Aporte de potasio soluble para pastoreo.", 300.0, 40.0, "kg", "Bodega Central Moncopulli"),
         ("INS-008", "Mancozeb", "Fungicida", "Fungicida protector de amplio espectro.", 75.0, 15.0, "kg", "Bodega Central Moncopulli"),
-        ("INS-009", "Cefalexina Lactancia (Mastitis)", "Sanitario Animal", "Antibiótico intramamario. Requiere DIIO obligatorio.", 40.0, 10.0, "dosis", "Bodega Central Moncopulli"),
+        ("INS-009", "Cefalexina Lactancia (Mastitis)", "Sanitario Animal", "Antibiótico intramamario. Requiere DIIO obligatorio.", 40.0, 10.0, "dosis", "Bodega Sanitaria y Medicamentos"),
         ("HIG-0010", "Detergente Alcalino Clorado CIP", "Higiene y Sala", "Remoción de grasas y proteínas en circuito cerrado de ordeña.", 80.0, 30.0, "L", "Bodega de Higiene y Sala"),
         ("HIG-0011", "Detergente Ácido Desincrustante CIP", "Higiene y Sala", "Eliminación de piedra de leche y depósitos minerales en tuberías.", 25.0, 30.0, "L", "Bodega de Higiene y Sala"),
         ("SAL-0012", "Sales Minerales Magnesianas 25 kg", "Nutrición Animal", "Previene hipomagnesemia en vacas lecheras.", 500.0, 100.0, "kg", "Bodega de Nutrición Animal"),

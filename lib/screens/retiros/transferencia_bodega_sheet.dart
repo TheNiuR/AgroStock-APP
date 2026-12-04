@@ -12,6 +12,15 @@ Future<bool> showTransferenciaBodegaSheet(
   BuildContext context, {
   InsumoModel? preselectedInsumo,
 }) async {
+  final rol = AuthService.instance.currentUser?.rol.toUpperCase();
+  if (rol != 'ADMINISTRADOR' && rol != 'ASISTENTE_BODEGA') {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Solo Administrador o Asistente de Bodega pueden realizar traspasos entre bodegas.'),
+      ),
+    );
+    return false;
+  }
   final res = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,

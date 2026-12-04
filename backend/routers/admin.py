@@ -7,7 +7,8 @@ from sqlalchemy.orm import selectinload
 from backend.database import get_db
 from backend.models import Movimiento, Producto, RefreshToken, RegistroAuditoria, Rol, SyncOutbox, Usuario
 from backend.mongo_outbox import get_mongo_collection
-from backend.schemas import UsuarioCreate, UsuarioUpdate
+from backend.config import get_settings
+from backend.schemas import ApprovalRequest, UsuarioCreate, UsuarioUpdate
 from backend.security import Permission, hash_pin, normalize_rut, require_permission
 from backend.seed import seed_initial_data
 from backend.supabase_mirror import (
@@ -37,9 +38,81 @@ async def listar_usuarios(
             "nombre_completo": u.nombre_completo,
             "rol": u.rol.nombre_rol,
             "activo": u.activo,
+            "estado_aprobacion": u.estado_aprobacion,
         }
         for u in usuarios
     ]
+
+
+@router.get("/usuarios/pendientes")
+async def listar_usuarios_pendientes(
+    user: Usuario = Depends(require_permission(Permission.GESTION_USUARIOS)),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(
+        select(Usuario)
+        .options(selectinload(Usuario.rol))
+        .where(Usuario.estado_aprobacion == "PENDIENTE")
+        .order_by(Usuario.creado_en.asc())
+    )
+    return [
+        {
+            "id_usuario": u.id_usuario,
+            "identificador": u.identificador,
+            "nombre_completo": u.nombre_completo,
+            "rol": u.rol.nombre_rol,
+            "activo": u.activo,
+            "estado_aprobacion": u.estado_aprobacion,
+            "creado_en": u.creado_en.isoformat() if u.creado_en else None,
+        }
+        for u in res.scalars().all()
+    ]
+
+
+@router.post("/usuarios/{id_usuario}/aprobar")
+async def aprobar_usuario(
+    id_usuario: str,
+    req: ApprovalRequest,
+    user: Usuario = Depends(require_permission(Permission.GESTION_USUARIOS)),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(
+        select(Usuario).options(selectinload(Usuario.rol)).where(Usuario.id_usuario == id_usuario)
+    )
+    objetivo = res.scalar_one_or_none()
+    if not objetivo:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado.")
+
+    if req.aprobar:
+        objetivo.activo = True
+        objetivo.estado_aprobacion = "APROBADO"
+    else:
+        objetivo.activo = False
+        objetivo.estado_aprobacion = "RECHAZADO"
+
+    audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion="APROBAR_USUARIO" if req.aprobar else "RECHAZAR_USUARIO",
+        entidad="usuario",
+        id_entidad=objetivo.id_usuario,
+        detalle={"estado_aprobacion": objetivo.estado_aprobacion},
+    )
+    db.add(audit)
+    await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(objetivo),
+                auditoria_payload=serialize_auditoria(audit),
+                rol_nombre=objetivo.rol.nombre_rol if objetivo.rol else None,
+            )
+        )
+    return {
+        "id_usuario": objetivo.id_usuario,
+        "activo": objetivo.activo,
+        "estado_aprobacion": objetivo.estado_aprobacion,
+    }
 
 
 @router.post("/usuarios", status_code=status.HTTP_201_CREATED)
@@ -96,6 +169,7 @@ async def crear_usuario(
         "nombre_completo": nuevo.nombre_completo,
         "rol": req.nombre_rol,
         "activo": nuevo.activo,
+        "estado_aprobacion": nuevo.estado_aprobacion,
     }
 
 
@@ -224,7 +298,8 @@ async def sincronizar_supabase_manual(
 
 @router.post("/reset-transacciones")
 async def limpiar_datos_transaccionales_endpoint(
-    user: Usuario = Depends(require_permission(Permission.CONSULTAR_BITACORA_GLOBAL)),
+    confirm: bool = False,
+    user: Usuario = Depends(require_permission(Permission.RESET_SISTEMA)),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -232,6 +307,16 @@ async def limpiar_datos_transaccionales_endpoint(
     MongoDB Atlas y Supabase Mirror, conservando los 4 roles, los 4 usuarios base
     y restableciendo el catálogo limpio para pruebas de funcionamiento y rendimiento.
     """
+    if not get_settings().ALLOW_ADMIN_RESET:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="El reset del sistema está deshabilitado en este entorno.",
+        )
+    if not confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debe confirmar la operación con ?confirm=true.",
+        )
     await db.execute(delete(SyncOutbox))
     await db.execute(delete(Movimiento))
     await db.execute(delete(RegistroAuditoria))

@@ -28,6 +28,20 @@ logger = logging.getLogger("agrostock.supabase")
 _MISSING_COL_RE = re.compile(r"Could not find the '([^']+)' column")
 _UNSUPPORTED_COLS: dict[str, set[str]] = {}
 
+_SUPABASE_MAX_ATTEMPTS = 3
+_SUPABASE_BACKOFF_BASE = 0.5
+_mirror_stats: dict[str, int] = {"ok": 0, "fallos": 0, "reintentos": 0}
+
+
+def get_supabase_mirror_stats() -> dict[str, int]:
+    """Contadores en memoria de la réplica hacia Supabase."""
+    return dict(_mirror_stats)
+
+
+def reset_supabase_mirror_stats() -> None:
+    for k in _mirror_stats:
+        _mirror_stats[k] = 0
+
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
@@ -92,6 +106,31 @@ async def supabase_upsert(
     records: dict[str, Any] | list[dict[str, Any]],
     on_conflict: str,
 ) -> bool:
+    """Upsert con hasta 3 intentos y backoff exponencial ante errores de red o HTTP 5xx."""
+    settings = get_settings()
+    if not settings.SUPABASE_URL or not settings.SUPABASE_KEY:
+        return False
+    for attempt in range(_SUPABASE_MAX_ATTEMPTS):
+        result = await _supabase_upsert_once(table, records, on_conflict)
+        if result is True:
+            _mirror_stats["ok"] += 1
+            return True
+        if result is False:
+            _mirror_stats["fallos"] += 1
+            return False
+        # result is None -> error transitorio (red / 5xx)
+        if attempt < _SUPABASE_MAX_ATTEMPTS - 1:
+            _mirror_stats["reintentos"] += 1
+            await asyncio.sleep(_SUPABASE_BACKOFF_BASE * (2 ** attempt))
+    _mirror_stats["fallos"] += 1
+    return False
+
+
+async def _supabase_upsert_once(
+    table: str,
+    records: dict[str, Any] | list[dict[str, Any]],
+    on_conflict: str,
+) -> bool | None:
     """
     Envía un upsert idempotente a la API REST (PostgREST) de Supabase.
     Si la tabla en Supabase no tiene alguna columna opcional (PGRST204),
@@ -146,6 +185,8 @@ async def supabase_upsert(
                     resp.status_code,
                     text[:250],
                 )
+                if resp.status_code >= 500:
+                    return None
                 return False
             return False
     except Exception as exc:
@@ -154,7 +195,7 @@ async def supabase_upsert(
             table,
             type(exc).__name__,
         )
-        return False
+        return None
 
 
 async def _upsert_row_by_row(
@@ -217,8 +258,9 @@ def serialize_usuario(u: Usuario) -> dict[str, Any]:
         "id_rol": u.id_rol,
         "identificador": u.identificador,
         "nombre_completo": u.nombre_completo,
-        "pin_hash": u.pin_hash,
+        "pin_hash": "[REDACTED_IN_MIRROR]",
         "activo": u.activo,
+        "estado_aprobacion": u.estado_aprobacion,
         "failed_attempts": u.failed_attempts,
         "locked_until": _iso(u.locked_until),
         "creado_en": _iso(u.creado_en),
@@ -282,6 +324,7 @@ def serialize_movimiento(m: Movimiento) -> dict[str, Any]:
         "id_producto": m.id_producto,
         "id_animal": m.id_animal,
         "id_proveedor": m.id_proveedor,
+        "id_bodega_destino": m.id_bodega_destino,
         "tipo_operacion": m.tipo_operacion,
         "cantidad": float(m.cantidad),
         "requiere_diio": m.requiere_diio,

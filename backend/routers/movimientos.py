@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
 from backend.models import Movimiento, SyncOutbox, Usuario
+from backend.supabase_mirror import get_supabase_mirror_stats
 from backend.mongo_outbox import process_outbox_pending
 from backend.schemas import BatchSyncRequest, MovimientoItemIn
 from backend.security import Permission, get_current_user, has_permission, require_permission
@@ -94,7 +95,11 @@ async def estado_sincronizacion(
             select(func.count()).select_from(SyncOutbox).where(SyncOutbox.estado == "ENVIADO")
         )
     ).scalar() or 0
-    return {"outbox_pendientes": pendientes, "outbox_enviados": enviados}
+    return {
+        "outbox_pendientes": pendientes,
+        "outbox_enviados": enviados,
+        "supabase_mirror": get_supabase_mirror_stats(),
+    }
 
 
 @router.post("/api/v1/sync/outbox/process")
@@ -125,6 +130,7 @@ async def listar_movimientos(
             "id_producto": m.id_producto,
             "id_animal": m.id_animal,
             "tipo_operacion": m.tipo_operacion,
+            "id_bodega_destino": m.id_bodega_destino,
             "cantidad": m.cantidad,
             "requiere_diio": m.requiere_diio,
             "documento_referencia": m.documento_referencia,

@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -83,16 +83,27 @@ class MovimientoItemIn(BaseModel):
     id_producto: Optional[int] = Field(None, ge=1)
     insumo_id: Optional[str] = Field(None, min_length=1, max_length=32)
     insumo_codigo: Optional[str] = Field(None, max_length=60)
-    tipo_operacion: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
-    tipo_movimiento: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
-    cantidad: float = Field(..., gt=0, le=1_000_000)
+    tipo_operacion: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "TRASPASO", "RETIRO"]] = None
+    tipo_movimiento: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "TRASPASO", "RETIRO"]] = None
+    cantidad: float = Field(..., ge=0, le=1_000_000)
     diio: Optional[str] = Field(None, max_length=40)
     id_animal: Optional[str] = Field(None, max_length=36)
     id_proveedor: Optional[int] = Field(None, ge=1)
+    id_bodega_destino: Optional[int] = Field(None, ge=1)
+    bodega_destino: Optional[str] = Field(None, max_length=100)
     documento_referencia: Optional[str] = Field(None, max_length=100)
     observacion: Optional[str] = Field(None, max_length=500)
     fecha_hora_cliente: Optional[datetime] = None
     fecha_movimiento: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _validar_cantidad_segun_tipo(self):
+        raw = self.tipo_operacion or self.tipo_movimiento
+        if raw is not None:
+            tipo = "EGRESO" if raw == "RETIRO" else raw
+            if tipo != "AJUSTE" and self.cantidad <= 0:
+                raise ValueError("La cantidad debe ser mayor que 0.")
+        return self
 
     def resolve_tx_id(self) -> str:
         tx = self.id_transaccion_local or self.client_transaction_id
@@ -138,3 +149,14 @@ class UsuarioUpdate(BaseModel):
     ] = None
     activo: Optional[bool] = None
     pin: Optional[str] = Field(None, pattern=r"^\d{6}$")
+
+
+class RegisterRequest(BaseModel):
+    identificador: str = Field(..., min_length=3, max_length=30)
+    nombre_completo: str = Field(..., min_length=2, max_length=120)
+    pin: str = Field(..., pattern=r"^\d{6}$")
+    nombre_rol: Literal["OPERARIO", "OPERARIO_SANITARIO", "ASISTENTE_BODEGA"]
+
+
+class ApprovalRequest(BaseModel):
+    aprobar: bool

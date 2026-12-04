@@ -26,5 +26,7 @@ class ApiConstants {
   static const String adminUsuarios = '/api/v1/admin/usuarios';
   static const String adminAuditoria = '/api/v1/admin/auditoria';
   static const String adminSyncSupabase = '/api/v1/admin/sync-supabase';
-  static const String adminResetTransacciones = '/api/v1/admin/reset-transacciones';
+  static const String adminResetTransacciones = '/api/v1/admin/reset-transacciones?confirm=true';
+  static const String adminUsuariosPendientes = '/api/v1/admin/usuarios/pendientes';
+  static const String registerRequest = '/api/v1/auth/register-request';
 }

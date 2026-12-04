@@ -20,6 +20,7 @@ class SyncTransactionModel {
   final double? stockResultante;
   final String? centroCosto; // Ej. Sala de Ordeña, Ternerera, Potreros
   final String? lote; // Lote FEFO asociado al movimiento
+  final String? bodegaDestino; // Solo para TRASPASO
 
   SyncTransactionModel({
     String? clientUuid,
@@ -41,6 +42,7 @@ class SyncTransactionModel {
     this.stockResultante,
     this.centroCosto,
     this.lote,
+    this.bodegaDestino,
   })  : clientUuid = clientUuid ?? const Uuid().v4(),
         fechaLocal = fechaLocal ?? DateTime.now().toIso8601String();
 
@@ -74,6 +76,7 @@ class SyncTransactionModel {
       'stock_resultante': stockResultante,
       'centro_costo': centroCosto,
       'lote': lote,
+      'bodega_destino': bodegaDestino,
     };
   }
 
@@ -101,6 +104,7 @@ class SyncTransactionModel {
       stockResultante: rawStockRes == null ? null : (rawStockRes as num).toDouble(),
       centroCosto: map['centro_costo']?.toString(),
       lote: map['lote']?.toString(),
+      bodegaDestino: map['bodega_destino']?.toString(),
     );
   }
 
@@ -131,6 +135,8 @@ class SyncTransactionModel {
       'diio': canonicalDiio,
       'documento_referencia': documentoReferencia,
       'fecha_movimiento': fechaLocal,
+      if (bodegaDestino != null && bodegaDestino!.trim().isNotEmpty)
+        'bodega_destino': bodegaDestino,
     };
   }
 }
