@@ -2,8 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.config import get_settings
-from backend.database import get_db, get_session_maker
+from backend.database import get_db
 from backend.models import Movimiento, SyncOutbox, Usuario
 from backend.supabase_mirror import get_supabase_mirror_stats
 from backend.mongo_outbox import process_outbox_pending
@@ -14,30 +13,18 @@ from backend.services.movimiento_service import procesar_movimiento_transacciona
 router = APIRouter(tags=["Movimientos y Sincronización"])
 
 
-async def _bg_flush_outbox() -> None:
-    if not get_settings().MONGODB_URI:
-        return
-    session_maker = get_session_maker()
-    async with session_maker() as db:
-        await process_outbox_pending(db)
-
-
 @router.post("/api/v1/movimientos", status_code=status.HTTP_201_CREATED)
 async def crear_movimiento(
     item: MovimientoItemIn,
-    background_tasks: BackgroundTasks,
     user: Usuario = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    res = await procesar_movimiento_transaccional(db, user, item)
-    background_tasks.add_task(_bg_flush_outbox)
-    return res
+    return await procesar_movimiento_transaccional(db, user, item)
 
 
 @router.post("/api/v1/sync/batch", status_code=status.HTTP_200_OK)
 async def sincronizar_lote(
     batch: BatchSyncRequest,
-    background_tasks: BackgroundTasks,
     user: Usuario = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -86,9 +73,6 @@ async def sincronizar_lote(
                 }
             )
 
-    if procesados:
-        background_tasks.add_task(_bg_flush_outbox)
-
     return {
         "procesados": procesados,
         "rechazados": rechazados,
@@ -124,29 +108,6 @@ async def procesar_outbox(
     db: AsyncSession = Depends(get_db),
 ):
     return await process_outbox_pending(db)
-
-
-@router.get("/api/v1/sync/outbox/events")
-async def listar_eventos_outbox(
-    limit: int = 50,
-    user: Usuario = Depends(require_permission(Permission.CONSULTAR_BITACORA_GLOBAL)),
-    db: AsyncSession = Depends(get_db),
-):
-    stmt = select(SyncOutbox).order_by(SyncOutbox.creado_en.desc()).limit(min(limit, 200))
-    rows = (await db.execute(stmt)).scalars().all()
-    return [
-        {
-            "id_evento": e.id_evento,
-            "id_transaccion_local": e.id_transaccion_local,
-            "estado": e.estado,
-            "intentos": e.intentos,
-            "last_error_code": e.last_error_code,
-            "creado_en": e.creado_en.isoformat() if e.creado_en else None,
-            "procesado_en": e.procesado_en.isoformat() if e.procesado_en else None,
-            "documento_json": e.documento_json,
-        }
-        for e in rows
-    ]
 
 
 @router.get("/api/v1/movimientos")
