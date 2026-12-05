@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -61,28 +61,32 @@ class InsumoOut(BaseModel):
 
 
 class ProductoCreate(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id_bodega: int = Field(..., ge=1)
     id_categoria: int = Field(..., ge=1)
     codigo_sku: str = Field(..., min_length=2, max_length=60)
     descripcion: str = Field(..., min_length=2, max_length=180)
     detalle_tecnico: Optional[str] = Field(None, max_length=500)
-    stock_actual: float = Field(0.0, ge=0)
-    stock_minimo: float = Field(0.0, ge=0)
+    stock_actual: float = Field(0.0, ge=0, le=1_000_000)
+    stock_minimo: float = Field(0.0, ge=0, le=1_000_000)
     unidad_medida: str = Field(..., min_length=1, max_length=20)
-    precio_referencia: float = Field(0.0, ge=0)
+    precio_referencia: float = Field(0.0, ge=0, le=100_000_000)
     lote: Optional[str] = Field(None, max_length=60)
     fecha_vencimiento: Optional[str] = Field(None, max_length=20)
     dias_resguardo_leche: int = Field(0, ge=0, le=365)
 
 
 class ProductoUpdate(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     descripcion: Optional[str] = Field(None, min_length=2, max_length=180)
     detalle_tecnico: Optional[str] = Field(None, max_length=500)
-    stock_minimo: Optional[float] = Field(None, ge=0)
+    stock_minimo: Optional[float] = Field(None, ge=0, le=1_000_000)
     unidad_medida: Optional[str] = Field(None, min_length=1, max_length=20)
     id_bodega: Optional[int] = Field(None, ge=1)
     id_categoria: Optional[int] = Field(None, ge=1)
-    precio_referencia: Optional[float] = Field(None, ge=0)
+    precio_referencia: Optional[float] = Field(None, ge=0, le=100_000_000)
     lote: Optional[str] = Field(None, max_length=60)
     fecha_vencimiento: Optional[str] = Field(None, max_length=20)
     dias_resguardo_leche: Optional[int] = Field(None, ge=0, le=365)
@@ -90,6 +94,8 @@ class ProductoUpdate(BaseModel):
 
 
 class CompraItemIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id_producto: int = Field(..., ge=1)
     cantidad: float = Field(..., gt=0, le=1_000_000)
     costo_unitario: float = Field(..., ge=0, le=100_000_000)
@@ -98,6 +104,8 @@ class CompraItemIn(BaseModel):
 
 
 class CompraCreate(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id_transaccion_local: Optional[str] = Field(None, min_length=1, max_length=64)
     proveedor_nombre: str = Field(..., min_length=2, max_length=160)
     id_proveedor: Optional[int] = Field(None, ge=1)
@@ -105,10 +113,24 @@ class CompraCreate(BaseModel):
     numero_folio: str = Field(..., min_length=1, max_length=100)
     items: list[CompraItemIn] = Field(..., min_length=1, max_length=100)
 
+    @model_validator(mode="after")
+    def _validar_limites_monetarios(self):
+        total = 0.0
+        for item in self.items:
+            subtotal = item.cantidad * item.costo_unitario
+            if subtotal >= 1_000_000_000_000 or round(subtotal, 2) >= 1_000_000_000_000:
+                raise ValueError("El subtotal de un ítem excede el límite máximo permitido.")
+            total += subtotal
+        if total >= 1_000_000_000_000 or round(total, 2) >= 1_000_000_000_000:
+            raise ValueError("El monto total de la compra excede el límite máximo permitido.")
+        return self
+
 
 class MovimientoItemIn(BaseModel):
-    id_transaccion_local: Optional[str] = Field(None, min_length=8, max_length=64)
-    client_transaction_id: Optional[str] = Field(None, min_length=8, max_length=64)
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    id_transaccion_local: Optional[str] = Field(None, min_length=8, max_length=36)
+    client_transaction_id: Optional[str] = Field(None, min_length=8, max_length=36)
     id_producto: Optional[int] = Field(None, ge=1)
     insumo_id: Optional[str] = Field(None, min_length=1, max_length=32)
     insumo_codigo: Optional[str] = Field(None, max_length=60)
@@ -127,6 +149,13 @@ class MovimientoItemIn(BaseModel):
 
     @model_validator(mode="after")
     def _validar_cantidad_segun_tipo(self):
+        if self.insumo_id is not None:
+            try:
+                parsed_id = int(self.insumo_id)
+            except ValueError:
+                raise ValueError("insumo_id debe ser un identificador numérico válido.")
+            if parsed_id < 1:
+                raise ValueError("insumo_id debe ser mayor o igual a 1.")
         raw = self.tipo_operacion or self.tipo_movimiento
         if raw is not None:
             tipo = "EGRESO" if raw == "RETIRO" else raw

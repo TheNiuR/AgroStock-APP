@@ -22,6 +22,7 @@ class InformesScreen extends StatefulWidget {
 
 class _InformesScreenState extends State<InformesScreen> with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  late final bool _showComprasTab;
   String _periodo = 'Mes actual'; // 'Mes actual' | 'Todos'
   bool _isLoading = true;
   bool _isExporting = false;
@@ -30,10 +31,16 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
   List<CompraModel> _compras = [];
   List<InsumoModel> _insumos = [];
 
+  bool get _canViewCompras {
+    final rol = (AuthService.instance.currentUser?.rol ?? '').toUpperCase();
+    return rol == 'ADMINISTRADOR' || rol == 'ASISTENTE_BODEGA';
+  }
+
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _showComprasTab = _canViewCompras;
+    _tabController = TabController(length: _showComprasTab ? 3 : 2, vsync: this);
     _tabController.addListener(() {
       if (mounted && !_tabController.indexIsChanging) {
         setState(() {});
@@ -66,7 +73,7 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
 
   Future<void> _loadData() async {
     final movs = await DatabaseHelper.instance.getHistorialMovimientos();
-    final compras = await DatabaseHelper.instance.getCompras();
+    final compras = _showComprasTab ? await DatabaseHelper.instance.getCompras() : <CompraModel>[];
     final insumos = await DatabaseHelper.instance.getAllInsumos();
     if (mounted) {
       setState(() {
@@ -92,10 +99,14 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
     final user = AuthService.instance.currentUser;
     final isAdmin = (user?.rol ?? '').toUpperCase() == 'ADMINISTRADOR';
     final userRutClean = _normalizeRut(user?.rut ?? '');
+    if (!isAdmin && userRutClean.isEmpty) {
+      return [];
+    }
 
     return _movimientos.where((tx) {
-      if (!isAdmin && userRutClean.isNotEmpty) {
-        if (_normalizeRut(tx.rutUsuario) != userRutClean) return false;
+      if (!isAdmin) {
+        final txRut = _normalizeRut(tx.rutUsuario);
+        if (!(userRutClean.isNotEmpty && txRut == userRutClean)) return false;
       }
       if (_periodo == 'Mes actual' && !_isInCurrentMonth(tx.fechaLocal)) {
         return false;
@@ -105,6 +116,7 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
   }
 
   List<CompraModel> get _filteredCompras {
+    if (!_showComprasTab) return [];
     if (_periodo != 'Mes actual') return _compras;
     return _compras.where((c) => _isInCurrentMonth(c.fecha)).toList();
   }
@@ -125,13 +137,17 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
       final activeBodega = AgroDataBus.instance.selectedBodega.value;
       late final ReportExportResult result;
 
-      switch (_tabController.index) {
-        case 0:
+      final tabKey = _showComprasTab
+          ? const ['kardex', 'compras', 'inventarios'][_tabController.index]
+          : const ['kardex', 'inventarios'][_tabController.index];
+
+      switch (tabKey) {
+        case 'kardex':
           result = asExcel
               ? await ReportExporter.instance.exportarKardexCsv(_filteredKardex, periodo: periodoTag)
               : await ReportExporter.instance.exportarKardexReporte(_filteredKardex, periodo: periodoTag);
           break;
-        case 1:
+        case 'compras':
           result = asExcel
               ? await ReportExporter.instance.exportarComprasCsv(_filteredCompras, periodo: periodoTag)
               : await ReportExporter.instance.exportarComprasReporte(_filteredCompras, periodo: periodoTag);
@@ -199,13 +215,15 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Informes', style: AppTheme.screenTitleStyle),
+                          const Text('Informes', style: AppTheme.screenTitleStyle),
                           Text(
-                            'Kardex, compras valorizadas e inventario',
+                            _showComprasTab
+                                ? 'Kardex, compras valorizadas e inventario'
+                                : 'Kardex e inventario',
                             style: AppTheme.metadataStyle,
                           ),
                         ],
@@ -292,7 +310,7 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
                     labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                     tabs: [
                       Tab(text: 'Kardex (${kardexList.length})'),
-                      Tab(text: 'Compras (${comprasList.length})'),
+                      if (_showComprasTab) Tab(text: 'Compras (${comprasList.length})'),
                       Tab(text: 'Inventarios (${invList.length})'),
                     ],
                   ),
@@ -308,7 +326,7 @@ class _InformesScreenState extends State<InformesScreen> with SingleTickerProvid
                     controller: _tabController,
                     children: [
                       _buildKardexTab(kardexList, isAdmin),
-                      _buildComprasTab(comprasList),
+                      if (_showComprasTab) _buildComprasTab(comprasList),
                       _buildInventariosTab(invList),
                     ],
                   ),

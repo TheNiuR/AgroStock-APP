@@ -1,8 +1,12 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import json
 import logging
+import math
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -47,6 +51,23 @@ async def _outbox_worker(interval: int) -> None:
             logger.warning("Fallo en worker de outbox (%s); se reintentará.", type(exc).__name__)
 
 
+def _sanitize_validation_value(val: Any) -> Any:
+    """Convierte floats no finitos y objetos no serializables en JSON a str."""
+    if isinstance(val, float):
+        return str(val) if (math.isnan(val) or math.isinf(val)) else val
+    if isinstance(val, dict):
+        return {str(k): _sanitize_validation_value(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_sanitize_validation_value(item) for item in val]
+    if isinstance(val, (str, int, bool)) or val is None:
+        return val
+    try:
+        json.dumps(val, allow_nan=False)
+        return val
+    except (TypeError, ValueError):
+        return str(val)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -63,6 +84,16 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ):
+        safe_errors = _sanitize_validation_value(exc.errors())
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"detail": safe_errors},
+        )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):

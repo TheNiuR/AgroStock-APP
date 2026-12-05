@@ -255,6 +255,15 @@ class _TransferenciaBodegaFormState extends State<_TransferenciaBodegaForm> {
     }
     final qty = _parsedQty();
     if (_selectedInsumo == null || _bodegaDestino == null || qty == null || _saving) return;
+    if (_bodegaDestino == _selectedInsumo!.bodega) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('La bodega destino debe ser distinta a la bodega origen.'),
+          backgroundColor: AppColors.errorBar,
+        ),
+      );
+      return;
+    }
 
     setState(() => _saving = true);
     final user = AuthService.instance.currentUser;
@@ -298,6 +307,7 @@ class _TransferenciaBodegaFormState extends State<_TransferenciaBodegaForm> {
     final qtyError = _quantityValidationError();
     final canSubmit = _selectedInsumo != null &&
         _bodegaDestino != null &&
+        _bodegaDestino != _selectedInsumo!.bodega &&
         qtyError == null &&
         !_saving;
 
@@ -447,6 +457,32 @@ class _TransferenciaBodegaFormState extends State<_TransferenciaBodegaForm> {
               )
               .toList(),
           onChanged: (val) => setState(() => _bodegaDestino = val),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: AppColors.infoLight,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppColors.infoBorder),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline_rounded, size: 18, color: AppColors.info),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Nota: El traspaso reasigna este SKU completo a la bodega destino seleccionada.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.info,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 14),
 

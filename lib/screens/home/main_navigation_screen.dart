@@ -88,6 +88,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       final res = await SyncService.instance.sincronizarColaPendiente();
       await SyncService.instance.sincronizarCatalogoDesdeApi();
       await SyncService.instance.sincronizarAnimalesDesdeApi();
+      await SyncService.instance.sincronizarMovimientosDesdeApi();
       await DatabaseHelper.instance.refreshReactiveCounters(notifyVersion: true);
       if (mounted && res.totalProcesados > 0) {
         final prefix = isRecovery ? 'Conexión recuperada' : 'Sincronización';
@@ -211,6 +212,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final user = AuthService.instance.currentUser;
     final rol = (user?.rol ?? 'OPERARIO').toUpperCase();
     final isAdmin = rol == 'ADMINISTRADOR';
+    final canReceive = isAdmin || rol == 'ASISTENTE_BODEGA';
     final isWide = MediaQuery.sizeOf(context).width >= 720;
 
     final screens = [
@@ -258,7 +260,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               child: isWide
                   ? Row(
                       children: [
-                        _buildSidebar(isAdmin: isAdmin),
+                        _buildSidebar(isAdmin: isAdmin, canReceive: canReceive),
                         Expanded(child: mainContent),
                       ],
                     )
@@ -271,7 +273,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  Widget _buildSidebar({required bool isAdmin}) {
+  Widget _buildSidebar({required bool isAdmin, required bool canReceive}) {
     return Container(
       width: 244,
       decoration: const BoxDecoration(
@@ -323,24 +325,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             child: Text('OPERACIONES Y CONTROL', style: AppTheme.sectionLabelStyle),
           ),
           const SizedBox(height: 6),
-          _buildSidebarTile(
-            icon: Icons.receipt_long_outlined,
-            activeIcon: Icons.receipt_long_rounded,
-            label: 'Ingreso Compras',
-            onTap: _openIngresoCompras,
-          ),
+          if (canReceive)
+            _buildSidebarTile(
+              icon: Icons.receipt_long_outlined,
+              activeIcon: Icons.receipt_long_rounded,
+              label: 'Ingreso Compras',
+              onTap: _openIngresoCompras,
+            ),
           _buildSidebarTile(
             icon: Icons.pets_outlined,
             activeIcon: Icons.pets_rounded,
             label: 'DIIO / Resguardo',
             onTap: _openDiioResguardo,
           ),
-          _buildSidebarTile(
-            icon: Icons.swap_horiz_rounded,
-            activeIcon: Icons.swap_horiz_rounded,
-            label: 'Traspaso Bodega',
-            onTap: _openTraspasoBodega,
-          ),
+          if (canReceive)
+            _buildSidebarTile(
+              icon: Icons.swap_horiz_rounded,
+              activeIcon: Icons.swap_horiz_rounded,
+              label: 'Traspaso Bodega',
+              onTap: _openTraspasoBodega,
+            ),
           ValueListenableBuilder<int>(
             valueListenable: AgroDataBus.instance.pendingSyncCount,
             builder: (context, pending, _) {

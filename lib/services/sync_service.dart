@@ -250,9 +250,25 @@ class SyncService {
     return syncedCount;
   }
 
+  /// Sube cualquier compra registrada offline (`sync_status = 'PENDIENTE'`) a `/api/v1/compras`.
+  Future<int> sincronizarComprasPendientes() async {
+    final pendientes = await DatabaseHelper.instance.getComprasPendientes();
+    if (pendientes.isEmpty) return 0;
+
+    int syncedCount = 0;
+    for (final compra in pendientes) {
+      final res = await registrarCompraRemota(compra);
+      if (res.ok) {
+        syncedCount++;
+      }
+    }
+    return syncedCount;
+  }
+
   /// Ejecuta la sincronización completa:
   /// 1. Sube productos creados offline y remapea sus IDs.
-  /// 2. Envía el lote de movimientos pendientes (`intentos < 5`) a `/api/v1/sync/batch`.
+  /// 2. Sube compras pendientes registradas offline.
+  /// 3. Envía el lote de movimientos pendientes (`intentos < 5`) a `/api/v1/sync/batch`.
   Future<SyncResult> sincronizarColaPendiente() async {
     if (!AuthService.instance.hasRemoteSession) {
       return SyncResult(
@@ -262,16 +278,22 @@ class SyncService {
       );
     }
 
-    // 1. Subir productos locales pendientes antes de enviar sus movimientos
+    // 1. Subir compras y productos locales pendientes antes de enviar movimientos
     final productosSubidos = await sincronizarProductosLocalesPendientes();
+    final comprasSubidas = await sincronizarComprasPendientes();
 
     final pendientes = await DatabaseHelper.instance.getTransaccionesPendientes();
     if (pendientes.isEmpty) {
+      final totalExtra = productosSubidos + comprasSubidas;
+      final partes = <String>[
+        if (productosSubidos > 0) '$productosSubidos producto(s)',
+        if (comprasSubidas > 0) '$comprasSubidas compra(s)',
+      ];
       return SyncResult(
         success: true,
-        totalProcesados: productosSubidos,
-        mensaje: productosSubidos > 0
-            ? 'Se sincronizaron $productosSubidos producto(s) nuevo(s) al catálogo.'
+        totalProcesados: totalExtra,
+        mensaje: partes.isNotEmpty
+            ? 'Se sincronizaron ${partes.join(' y ')} pendiente(s).'
             : 'No hay transacciones pendientes por sincronizar.',
       );
     }
@@ -321,7 +343,7 @@ class SyncService {
 
         return SyncResult(
           success: rechazados.isEmpty,
-          totalProcesados: confirmados.length,
+          totalProcesados: confirmados.length + comprasSubidas,
           totalRechazados: rechazados.length,
           mensaje: rechazados.isEmpty
               ? 'Se sincronizaron con éxito ${confirmados.length} operaciones.'
@@ -374,6 +396,7 @@ class SyncService {
         final List<dynamic> list = jsonDecode(response.body);
         final db = await DatabaseHelper.instance.database;
         final pendingDeltas = await DatabaseHelper.instance.getPendingStockDeltasByInsumo();
+        final pendingOverrides = await DatabaseHelper.instance.getPendingStockOverridesByInsumo();
         final serverIds = <String>{};
 
         for (var item in list) {
@@ -384,7 +407,10 @@ class SyncService {
 
           final remoteStock = (item['stock_actual'] ?? 0).toDouble();
           final localDelta = pendingDeltas[idStr] ?? 0.0;
-          final effectiveStock = (remoteStock + localDelta).clamp(0.0, 999999999.0);
+          final baseStock = pendingOverrides.containsKey(idStr)
+              ? pendingOverrides[idStr]!
+              : (remoteStock + localDelta);
+          final effectiveStock = baseStock.clamp(0.0, 999999999.0);
 
           final rawPrecio = item['precio_referencia'];
           final serverPrecio = rawPrecio is num
@@ -470,6 +496,80 @@ class SyncService {
     return false;
   }
 
+  /// Descarga los últimos movimientos desde FastAPI y los inserta en `sync_queue`
+  /// con estado SINCRONIZADO para reflejar tratamientos de otros dispositivos.
+  Future<bool> sincronizarMovimientosDesdeApi() async {
+    if (!AuthService.instance.hasRemoteSession) return false;
+
+    try {
+      final resp = await _sendAuthorized(
+        (h) => http
+            .get(
+              Uri.parse('${ApiConstants.baseUrl}${ApiConstants.movimientos}?limit=100'),
+              headers: h,
+            )
+            .timeout(const Duration(seconds: 7)),
+      );
+      if (resp.statusCode != 200) return false;
+
+      final decoded = jsonDecode(resp.body);
+      final rawList = decoded is List
+          ? decoded
+          : (decoded is Map ? (decoded['movimientos'] ?? decoded['items'] ?? []) : []);
+      final rows = rawList
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
+      final insumos = await DatabaseHelper.instance.getAllInsumos(includeInactive: true);
+      final insumoById = <String, InsumoModel>{for (final i in insumos) i.id: i};
+
+      final animalIdToDiio = <String, String>{};
+      final needsAnimalMapping = rows.any(
+        (r) =>
+            r['id_animal'] != null &&
+            r['id_animal'].toString().isNotEmpty &&
+            r['diio'] == null,
+      );
+      if (needsAnimalMapping) {
+        try {
+          final animResp = await _sendAuthorized(
+            (h) => http
+                .get(
+                  Uri.parse('${ApiConstants.baseUrl}${ApiConstants.animalesList}'),
+                  headers: h,
+                )
+                .timeout(const Duration(seconds: 7)),
+          );
+          if (animResp.statusCode == 200) {
+            final animDecoded = jsonDecode(animResp.body);
+            final animRaw = animDecoded is List
+                ? animDecoded
+                : (animDecoded is Map
+                    ? (animDecoded['animales'] ?? animDecoded['items'] ?? [])
+                    : []);
+            for (final a in animRaw) {
+              if (a is! Map) continue;
+              final idAnimal = (a['id_animal'] ?? a['id'])?.toString() ?? '';
+              final diio = (a['diio'] ?? '').toString().trim();
+              if (idAnimal.isNotEmpty && diio.isNotEmpty) {
+                animalIdToDiio[idAnimal] = diio;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      await DatabaseHelper.instance.syncMovimientosDesdeServidor(
+        rows,
+        insumoById,
+        animalIdToDiio,
+      );
+      return true;
+    } catch (_) {}
+    return false;
+  }
+
   /// Envía una compra/recepción registrada al endpoint `/api/v1/compras`.
   Future<ApiActionResult> registrarCompraRemota(CompraModel compra) async {
     if (!AuthService.instance.hasRemoteSession) {
@@ -550,6 +650,100 @@ class SyncService {
       );
     } catch (_) {
       return ApiActionResult(ok: false, message: 'Guardado en SQLite local (sin conexión).');
+    }
+  }
+
+  /// Actualiza estado, PIN o rol de un usuario en FastAPI buscando `id_usuario` por identificador normalizado.
+  Future<ApiActionResult> actualizarUsuarioRemoto({
+    required String rut,
+    bool? activo,
+    String? pin,
+    String? nombreRol,
+  }) async {
+    if (!AuthService.instance.hasRemoteSession) {
+      return ApiActionResult(
+        ok: false,
+        message: 'Guardado en SQLite local (sin sesión remota).',
+      );
+    }
+
+    try {
+      final target = AuthService.instance.normalizeRut(rut);
+      final listResp = await _sendAuthorized(
+        (h) => http
+            .get(
+              Uri.parse('${ApiConstants.baseUrl}${ApiConstants.adminUsuarios}'),
+              headers: h,
+            )
+            .timeout(const Duration(seconds: 7)),
+      );
+      if (listResp.statusCode != 200) {
+        return ApiActionResult(
+          ok: false,
+          statusCode: listResp.statusCode,
+          message: 'No se pudo consultar usuarios (HTTP ${listResp.statusCode}).',
+        );
+      }
+
+      final decoded = jsonDecode(listResp.body);
+      final list = decoded is List
+          ? decoded
+          : (decoded is Map ? (decoded['usuarios'] ?? decoded['items'] ?? []) : []);
+      String? idUsuario;
+      for (final item in list) {
+        if (item is! Map) continue;
+        final ident = AuthService.instance.normalizeRut(
+          (item['identificador'] ?? item['rut'] ?? '').toString(),
+        );
+        if (ident == target) {
+          idUsuario = (item['id_usuario'] ?? item['id'])?.toString();
+          break;
+        }
+      }
+
+      if (idUsuario == null || idUsuario.isEmpty) {
+        return ApiActionResult(
+          ok: false,
+          statusCode: 404,
+          message: 'Usuario no encontrado en el servidor.',
+        );
+      }
+
+      final body = <String, dynamic>{};
+      if (activo != null) body['activo'] = activo;
+      if (pin != null && pin.trim().isNotEmpty) body['pin'] = pin.trim();
+      if (nombreRol != null && nombreRol.trim().isNotEmpty) {
+        body['nombre_rol'] = nombreRol.trim();
+      }
+
+      final resp = await _sendAuthorized(
+        (h) => http
+            .patch(
+              Uri.parse('${ApiConstants.baseUrl}${ApiConstants.adminUsuarios}/$idUsuario'),
+              headers: h,
+              body: jsonEncode(body),
+            )
+            .timeout(const Duration(seconds: 7)),
+      );
+
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return ApiActionResult(
+          ok: true,
+          statusCode: resp.statusCode,
+          message: 'Usuario actualizado en servidor.',
+        );
+      }
+      String detail = 'Servidor respondió HTTP ${resp.statusCode}.';
+      try {
+        final err = jsonDecode(resp.body);
+        if (err is Map && err['detail'] != null) detail = err['detail'].toString();
+      } catch (_) {}
+      return ApiActionResult(ok: false, statusCode: resp.statusCode, message: detail);
+    } catch (_) {
+      return ApiActionResult(
+        ok: false,
+        message: 'Guardado en SQLite local (sin conexión).',
+      );
     }
   }
 

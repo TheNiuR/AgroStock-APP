@@ -364,27 +364,30 @@ class _AdminIngresoInsumoScreenState extends State<AdminIngresoInsumoScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Producto', style: AppTheme.sectionLabelStyle),
-                        TextButton.icon(
-                          onPressed: () async {
-                            final created = await _abrirModalCrearNuevoProducto(ctx);
-                            if (created != null) {
-                              await _loadInitialData();
-                              if (ctx.mounted) {
-                                setModalState(() {
-                                  selected = _insumos.firstWhere(
-                                    (i) => i.id == created.id,
-                                    orElse: () => created,
-                                  );
-                                  if (selected!.precioReferencia > 0) {
-                                    priceCtrl.text = selected!.precioReferencia.round().toString();
-                                  }
-                                });
+                        if ((AuthService.instance.currentUser?.rol ?? '').toUpperCase() ==
+                            'ADMINISTRADOR')
+                          TextButton.icon(
+                            onPressed: () async {
+                              final created = await _abrirModalCrearNuevoProducto(ctx);
+                              if (created != null) {
+                                await _loadInitialData();
+                                if (ctx.mounted) {
+                                  setModalState(() {
+                                    selected = _insumos.firstWhere(
+                                      (i) => i.id == created.id,
+                                      orElse: () => created,
+                                    );
+                                    if (selected!.precioReferencia > 0) {
+                                      priceCtrl.text =
+                                          selected!.precioReferencia.round().toString();
+                                    }
+                                  });
+                                }
                               }
-                            }
-                          },
-                          icon: const Icon(Icons.add_circle_outline, size: 17),
-                          label: const Text('Nuevo producto'),
-                        ),
+                            },
+                            icon: const Icon(Icons.add_circle_outline, size: 17),
+                            label: const Text('Nuevo producto'),
+                          ),
                       ],
                     ),
                     DropdownButtonFormField<InsumoModel>(
@@ -591,6 +594,7 @@ class _AdminIngresoInsumoScreenState extends State<AdminIngresoInsumoScreen> {
 
     final saved = await DatabaseHelper.instance.registrarCompraLocal(
       compra,
+      encolarSync: false,
       usuarioNombre: userName,
     );
 

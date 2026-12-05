@@ -325,8 +325,9 @@ String formatStockNumber(double value) {
 
 /// Formatea montos en pesos chilenos con separador de miles por punto (ej. 330000 -> '$330.000').
 String formatClp(double amount) {
-  final isNegative = amount < 0;
-  final digits = amount.abs().round().toString();
+  final rounded = amount.round();
+  final isNegative = rounded < 0;
+  final digits = rounded.abs().toString();
   final buffer = StringBuffer();
   for (int i = 0; i < digits.length; i++) {
     final fromEnd = digits.length - i;

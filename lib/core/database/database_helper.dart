@@ -805,6 +805,75 @@ class DatabaseHelper {
     await refreshReactiveCounters(notifyVersion: true);
   }
 
+  /// Inserta en `sync_queue` movimientos descargados desde FastAPI (otros dispositivos)
+  /// usando `ConflictAlgorithm.ignore` para preservar registros locales sin duplicar.
+  Future<void> syncMovimientosDesdeServidor(
+    List<Map<String, dynamic>> rows,
+    Map<String, InsumoModel> insumoById,
+    Map<String, String> animalIdToDiio,
+  ) async {
+    if (rows.isEmpty) return;
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      for (final row in rows) {
+        final localUuid = (row['id_transaccion_local'] ?? '').toString().trim();
+        final serverId = (row['id_movimiento'] ?? '').toString().trim();
+        final clientUuid = localUuid.isNotEmpty
+            ? localUuid
+            : (serverId.isNotEmpty ? 'srv-$serverId' : '');
+        if (clientUuid.isEmpty) continue;
+
+        final insumoId = (row['id_producto'] ?? row['insumo_id'] ?? '').toString().trim();
+        if (insumoId.isEmpty) continue;
+        final insumo = insumoById[insumoId];
+
+        final rawTipo = (row['tipo_operacion'] ?? row['tipo_movimiento'] ?? 'EGRESO')
+            .toString()
+            .trim()
+            .toUpperCase();
+        final cantidad = (row['cantidad'] is num)
+            ? (row['cantidad'] as num).toDouble()
+            : (double.tryParse((row['cantidad'] ?? '0').toString()) ?? 0.0);
+
+        final idAnimal = row['id_animal']?.toString().trim();
+        final resolvedDiio = (idAnimal != null && idAnimal.isNotEmpty)
+            ? (animalIdToDiio[idAnimal] ?? row['diio']?.toString())
+            : row['diio']?.toString();
+        final fechaLocal = (row['recibido_en'] ?? row['fecha_movimiento'] ?? row['fecha_local'])
+            ?.toString();
+
+        final tx = SyncTransactionModel(
+          clientUuid: clientUuid,
+          insumoId: insumoId,
+          insumoCodigo: insumo?.codigo ?? (row['insumo_codigo']?.toString() ?? 'INS-$insumoId'),
+          insumoNombre: insumo?.nombre ?? (row['insumo_nombre']?.toString() ?? 'Insumo #$insumoId'),
+          tipoMovimiento: rawTipo,
+          cantidad: cantidad,
+          unidadMedida: insumo?.unidadMedida ?? (row['unidad_medida']?.toString() ?? 'unidad'),
+          observacion: row['observacion']?.toString() ?? '',
+          diio: resolvedDiio,
+          documentoReferencia: row['documento_referencia']?.toString(),
+          fechaLocal: (fechaLocal != null && fechaLocal.isNotEmpty)
+              ? fechaLocal
+              : DateTime.now().toIso8601String(),
+          rutUsuario: row['rut_usuario']?.toString() ??
+              (row['id_usuario'] != null ? 'USR-${row['id_usuario']}' : 'SERVIDOR'),
+          syncStatus: 'SINCRONIZADO',
+          serverId: serverId.isNotEmpty ? serverId : 'SERVER-OK',
+          lote: insumo?.lote ?? row['lote']?.toString(),
+          bodegaDestino: row['bodega_destino']?.toString(),
+        );
+
+        await txn.insert(
+          'sync_queue',
+          tx.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
   Future<List<SyncTransactionModel>> getMovimientosPorDiio(String rawDiio) async {
     final db = await instance.database;
     final digits = normalizeDiioDigits(rawDiio);
@@ -845,10 +914,10 @@ class DatabaseHelper {
       if (fechaAplicacion == null) continue;
 
       final finResguardo = fechaAplicacion.add(Duration(days: insumo.diasResguardoLeche));
-      final horasRestantes = finResguardo.difference(now).inHours;
-      if (horasRestantes <= 0) continue;
+      final minutosRestantes = finResguardo.difference(now).inMinutes;
+      if (minutosRestantes <= 0) continue;
 
-      final diasRestantes = (horasRestantes / 24).ceil();
+      final diasRestantes = (minutosRestantes / 1440).ceil();
       final digits = normalizeDiioDigits(tx.diio!);
       final existing = activos[digits];
       if (existing == null || (existing['dias_restantes'] as int) < diasRestantes) {
@@ -978,6 +1047,31 @@ class DatabaseHelper {
       }
     }
     return deltas;
+  }
+
+  /// Devuelve el último valor absoluto (`stock_resultante` o `cantidad`) de movimientos
+  /// `AJUSTE` aún PENDIENTE o ERROR reintentable por `insumo_id`.
+  Future<Map<String, double>> getPendingStockOverridesByInsumo() async {
+    final db = await instance.database;
+    final rows = await db.query(
+      'sync_queue',
+      where:
+          "UPPER(tipo_movimiento) = 'AJUSTE' AND (sync_status = 'PENDIENTE' OR (sync_status = 'ERROR' AND COALESCE(intentos, 0) < 5))",
+      orderBy: 'fecha_local ASC',
+    );
+    final overrides = <String, double>{};
+    for (final row in rows) {
+      final id = row['insumo_id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      final rawOverride = row['stock_resultante'] ?? row['cantidad'];
+      if (rawOverride is num) {
+        overrides[id] = rawOverride.toDouble();
+      } else if (rawOverride != null) {
+        final parsed = double.tryParse(rawOverride.toString());
+        if (parsed != null) overrides[id] = parsed;
+      }
+    }
+    return overrides;
   }
 
   Future<List<InsumoModel>> getInsumosBajoStock() async {
@@ -1231,6 +1325,9 @@ class DatabaseHelper {
     required String usuarioNombre,
     String observacion = '',
   }) async {
+    if (insumo.bodega.trim().toLowerCase() == bodegaDestino.trim().toLowerCase()) {
+      return false;
+    }
     final db = await instance.database;
     final origenShort = insumo.bodega.replaceAll('Bodega ', '');
     final destinoShort = bodegaDestino.replaceAll('Bodega ', '');
@@ -1521,6 +1618,44 @@ class DatabaseHelper {
     );
   }
 
+  /// Actualiza únicamente el estado `activo` de un usuario local sin alterar su `pin_hash`.
+  Future<void> actualizarEstadoUsuarioLocal({
+    required String rut,
+    required bool activo,
+    String usuarioAdmin = 'Administrador',
+  }) async {
+    final db = await instance.database;
+    final cleanTarget = AuthService.instance.normalizeRut(rut);
+    final updated = await db.update(
+      'usuarios',
+      {'activo': activo ? 1 : 0},
+      where: 'rut = ?',
+      whereArgs: [rut.trim()],
+    );
+    if (updated == 0 && cleanTarget.isNotEmpty) {
+      final rows = await db.query('usuarios', columns: ['rut']);
+      for (final row in rows) {
+        final existingRut = row['rut']?.toString() ?? '';
+        if (AuthService.instance.normalizeRut(existingRut) == cleanTarget) {
+          await db.update(
+            'usuarios',
+            {'activo': activo ? 1 : 0},
+            where: 'rut = ?',
+            whereArgs: [existingRut],
+          );
+          break;
+        }
+      }
+    }
+    await registrarAuditoriaLocal(
+      titulo: activo ? 'Activaste usuario ${rut.trim()}' : 'Desactivaste usuario ${rut.trim()}',
+      detalle: 'RUT: ${rut.trim()} • Estado: ${activo ? "Activo" : "Inactivo"}',
+      usuario: usuarioAdmin,
+      entidad: 'usuario',
+      accion: activo ? 'ACTIVAR_USUARIO' : 'DESACTIVAR_USUARIO',
+    );
+  }
+
   // --- Operaciones de Auditoría Local ---
   Future<void> registrarAuditoriaLocal({
     required String titulo,
@@ -1690,7 +1825,7 @@ class DatabaseHelper {
   Future<CompraModel> registrarCompraLocal(
     CompraModel compra, {
     String usuarioNombre = 'Administrador',
-    bool encolarSync = true,
+    bool encolarSync = false,
   }) async {
     final db = await instance.database;
     final totalCalculado = compra.montoTotal > 0
@@ -1784,16 +1919,10 @@ class DatabaseHelper {
     return compraFinal;
   }
 
-  /// Lista compras registradas localmente (opcionalmente filtradas por mes 'YYYY-MM') con sus ítems.
-  Future<List<CompraModel>> getCompras({String? mes}) async {
-    final db = await instance.database;
-    final cleanMes = mes?.trim();
-    final rows = await db.query(
-      'compras',
-      where: (cleanMes != null && cleanMes.isNotEmpty) ? 'fecha LIKE ?' : null,
-      whereArgs: (cleanMes != null && cleanMes.isNotEmpty) ? ['$cleanMes%'] : null,
-      orderBy: 'fecha DESC',
-    );
+  Future<List<CompraModel>> _hydrateComprasWithItems(
+    Database db,
+    List<Map<String, dynamic>> rows,
+  ) async {
     if (rows.isEmpty) return [];
 
     final ids = rows.map((r) => r['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
@@ -1817,6 +1946,30 @@ class DatabaseHelper {
       final cId = r['id']?.toString() ?? '';
       return CompraModel.fromMap(r, items: itemsByCompra[cId] ?? const []);
     }).toList();
+  }
+
+  /// Lista compras registradas localmente (opcionalmente filtradas por mes 'YYYY-MM') con sus ítems.
+  Future<List<CompraModel>> getCompras({String? mes}) async {
+    final db = await instance.database;
+    final cleanMes = mes?.trim();
+    final rows = await db.query(
+      'compras',
+      where: (cleanMes != null && cleanMes.isNotEmpty) ? 'fecha LIKE ?' : null,
+      whereArgs: (cleanMes != null && cleanMes.isNotEmpty) ? ['$cleanMes%'] : null,
+      orderBy: 'fecha DESC',
+    );
+    return _hydrateComprasWithItems(db, rows);
+  }
+
+  /// Retorna las compras con `sync_status = 'PENDIENTE'` junto a sus ítems de `compra_detalle`.
+  Future<List<CompraModel>> getComprasPendientes() async {
+    final db = await instance.database;
+    final rows = await db.query(
+      'compras',
+      where: "sync_status = 'PENDIENTE'",
+      orderBy: 'fecha ASC',
+    );
+    return _hydrateComprasWithItems(db, rows);
   }
 
   /// Devuelve el maestro local de proveedores ordenado alfabéticamente.

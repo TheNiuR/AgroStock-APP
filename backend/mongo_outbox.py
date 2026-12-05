@@ -53,17 +53,36 @@ def build_event_document(
     }
 
 
+_mongo_client: MongoClient | None = None
+_mongo_client_uri: str | None = None
+
+
 def get_mongo_collection() -> SyncEventsCollection | None:
+    global _mongo_client, _mongo_client_uri
     settings = get_settings()
     if not settings.MONGODB_URI:
+        if _mongo_client is not None:
+            try:
+                _mongo_client.close()
+            except Exception:
+                pass
+            _mongo_client = None
+            _mongo_client_uri = None
         return None
     try:
-        client = MongoClient(
-            settings.MONGODB_URI,
-            serverSelectionTimeoutMS=2500,
-            connectTimeoutMS=2500,
-        )
-        db = client[settings.MONGODB_DB]
+        if _mongo_client is None or _mongo_client_uri != settings.MONGODB_URI:
+            if _mongo_client is not None:
+                try:
+                    _mongo_client.close()
+                except Exception:
+                    pass
+            _mongo_client = MongoClient(
+                settings.MONGODB_URI,
+                serverSelectionTimeoutMS=2500,
+                connectTimeoutMS=2500,
+            )
+            _mongo_client_uri = settings.MONGODB_URI
+        db = _mongo_client[settings.MONGODB_DB]
         col = db["sync_events"]
         col.create_index([("id_transaccion_local", ASCENDING)], unique=True)
         return col

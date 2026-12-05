@@ -51,7 +51,20 @@ class ReportExporter {
   }
 
   String _csvCell(Object? raw) {
-    final text = (raw ?? '').toString().replaceAll('\r\n', ' ').replaceAll('\n', ' ');
+    var text = (raw ?? '')
+        .toString()
+        .replaceAll('\r\n', ' ')
+        .replaceAll('\n', ' ')
+        .replaceAll('\r', ' ');
+    final trimmed = text.trimLeft();
+    if (text.startsWith('\t') ||
+        trimmed.startsWith('=') ||
+        trimmed.startsWith('+') ||
+        trimmed.startsWith('-') ||
+        trimmed.startsWith('@') ||
+        trimmed.startsWith('\t')) {
+      text = "'$text";
+    }
     if (text.contains(',') || text.contains(';') || text.contains('"')) {
       return '"${text.replaceAll('"', '""')}"';
     }
