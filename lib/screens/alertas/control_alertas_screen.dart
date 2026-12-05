@@ -15,10 +15,10 @@ import '../../services/sync_service.dart';
 import '../insumos/insumo_detail_screen.dart';
 import '../retiros/quick_movement_sheet.dart';
 
-/// Hub unificado de Alertas y Control Operativo (Pestaña 4 - Guía 3.A):
-/// Segmento 0: Stock Bajo Mínimo (ordenado por criticidad)
-/// Segmento 1: Vencimientos FEFO (vencidos, <30 días, vigentes)
-/// Segmento 2: Envíos / Cola de Sincronización Offline-First
+/// Hub unificado de Control y Envíos (2 tabs):
+/// - Envíos (N): Cola local (SQLite), resumen pendientes/errores, Sincronizar, Reintentar/Descartar.
+/// - Alertas (N): Stock bajo mínimo (con botón Reponer RBAC) + alertas FEFO (Por vencer / Vencido · Retirar de uso).
+/// Mantiene compatibilidad con AgroDataBus.instance.controlTabSegment (0/1 -> Alertas, 2 -> Envíos).
 class ControlAlertasScreen extends StatefulWidget {
   final VoidCallback? onSynced;
 
@@ -29,9 +29,10 @@ class ControlAlertasScreen extends StatefulWidget {
 }
 
 class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
-  int _activeSegment = 0; // 0: Stock Bajo, 1: Vencimientos, 2: Envíos
+  // true => Tab Envíos (controlTabSegment == 2), false => Tab Alertas (controlTabSegment == 0/1)
+  bool _showEnvios = false;
   List<InsumoModel> _lowStock = [];
-  List<InsumoModel> _fefoInsumos = [];
+  List<InsumoModel> _fefoAlerts = [];
   List<SyncTransactionModel> _syncEvents = [];
   bool _isSyncing = false;
   bool _isOnline = true;
@@ -40,7 +41,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
   @override
   void initState() {
     super.initState();
-    _activeSegment = AgroDataBus.instance.controlTabSegment.value;
+    _showEnvios = AgroDataBus.instance.controlTabSegment.value == 2;
     AgroDataBus.instance.version.addListener(_loadAll);
     AgroDataBus.instance.controlTabSegment.addListener(_onExternalSegmentChange);
     _checkConnectivity();
@@ -61,9 +62,9 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
   }
 
   void _onExternalSegmentChange() {
-    final target = AgroDataBus.instance.controlTabSegment.value;
-    if (mounted && target != _activeSegment) {
-      setState(() => _activeSegment = target);
+    final targetEnvios = AgroDataBus.instance.controlTabSegment.value == 2;
+    if (mounted && targetEnvios != _showEnvios) {
+      setState(() => _showEnvios = targetEnvios);
     }
   }
 
@@ -78,12 +79,12 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
 
   Future<void> _loadAll() async {
     final low = await DatabaseHelper.instance.getInsumosBajoStock();
-    final fefo = await DatabaseHelper.instance.getInsumosOrdenadosFefo();
+    final fefoAlerts = await DatabaseHelper.instance.getInsumosConAlertaVencimiento();
     final events = await DatabaseHelper.instance.getHistorialMovimientos();
     if (mounted) {
       setState(() {
         _lowStock = low;
-        _fefoInsumos = fefo;
+        _fefoAlerts = fefoAlerts;
         _syncEvents = events;
       });
     }
@@ -96,6 +97,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
 
     final result = await SyncService.instance.sincronizarColaPendiente();
     await SyncService.instance.sincronizarCatalogoDesdeApi();
+    await SyncService.instance.sincronizarAnimalesDesdeApi();
     await _loadAll();
     widget.onSynced?.call();
 
@@ -133,14 +135,24 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
     }
   }
 
+  void _selectTab({required bool envios}) {
+    HapticFeedback.selectionClick();
+    setState(() => _showEnvios = envios);
+    AgroDataBus.instance.controlTabSegment.value = envios ? 2 : 0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = AuthService.instance.currentUser;
     final rol = (user?.rol ?? '').toUpperCase();
     final canReceive = rol == 'ADMINISTRADOR' || rol == 'ASISTENTE_BODEGA';
 
-    final expiryAlertCount = _fefoInsumos.where((i) => i.tieneAlertaVencimiento).length;
     final pendingSyncCount = _syncEvents.where((e) => e.syncStatus != 'SINCRONIZADO').length;
+    final alertIds = <String>{
+      ..._lowStock.map((e) => e.id),
+      ..._fefoAlerts.map((e) => e.id),
+    };
+    final alertsCount = alertIds.length;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -148,15 +160,13 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
         child: Column(
           children: [
             AgroHeader(
-              title: 'Control y Alertas',
-              subtitle: 'Stock mínimo, vencimientos FEFO y envíos',
-              onSyncPillTap: () => setState(() {
-                _activeSegment = 2;
-                AgroDataBus.instance.controlTabSegment.value = 2;
-              }),
+              title: 'Control y Envíos',
+              subtitle: 'Cola SQLite, stock mínimo y vencimientos FEFO',
+              onBack: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
+              onSyncPillTap: () => _selectTab(envios: true),
             ),
 
-            // Segmented Control 3 vistas
+            // 2 Tabs con conteo en vivo: Envíos (N) y Alertas (N)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
               child: Container(
@@ -168,23 +178,17 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                 ),
                 child: Row(
                   children: [
-                    _buildSegmentTab(
-                      index: 0,
-                      label: 'Stock Bajo',
-                      count: _lowStock.length,
-                      badgeTone: _lowStock.isNotEmpty ? AgroBadgeTone.critical : AgroBadgeTone.optimal,
+                    _buildTwoTabButton(
+                      selected: _showEnvios,
+                      label: 'Envíos ($pendingSyncCount)',
+                      icon: Icons.cloud_upload_outlined,
+                      onTap: () => _selectTab(envios: true),
                     ),
-                    _buildSegmentTab(
-                      index: 1,
-                      label: 'Vencimientos',
-                      count: expiryAlertCount,
-                      badgeTone: expiryAlertCount > 0 ? AgroBadgeTone.warning : AgroBadgeTone.optimal,
-                    ),
-                    _buildSegmentTab(
-                      index: 2,
-                      label: 'Envíos',
-                      count: pendingSyncCount,
-                      badgeTone: pendingSyncCount > 0 ? AgroBadgeTone.warning : AgroBadgeTone.optimal,
+                    _buildTwoTabButton(
+                      selected: !_showEnvios,
+                      label: 'Alertas ($alertsCount)',
+                      icon: Icons.warning_amber_rounded,
+                      onTap: () => _selectTab(envios: false),
                     ),
                   ],
                 ),
@@ -195,9 +199,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
               child: RefreshIndicator(
                 onRefresh: _loadAll,
                 color: AppColors.primary,
-                child: _activeSegment == 0
-                    ? _buildLowStockList(canReceive)
-                    : (_activeSegment == 1 ? _buildExpiryFefoList() : _buildSyncQueueList()),
+                child: _showEnvios ? _buildSyncQueueList() : _buildUnifiedAlertsList(canReceive),
               ),
             ),
           ],
@@ -206,35 +208,20 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
     );
   }
 
-  Widget _buildSegmentTab({
-    required int index,
+  Widget _buildTwoTabButton({
+    required bool selected,
     required String label,
-    required int count,
-    required AgroBadgeTone badgeTone,
+    required IconData icon,
+    required VoidCallback onTap,
   }) {
-    final selected = _activeSegment == index;
-    final badgeBg = selected
-        ? Colors.white.withOpacity(0.22)
-        : (badgeTone == AgroBadgeTone.critical
-            ? AppColors.errorLight
-            : (badgeTone == AgroBadgeTone.warning ? AppColors.warningLight : AppColors.successLight));
-    final badgeFg = selected
-        ? Colors.white
-        : (badgeTone == AgroBadgeTone.critical
-            ? AppColors.error
-            : (badgeTone == AgroBadgeTone.warning ? AppColors.warning : AppColors.success));
-
     return Expanded(
       child: InkWell(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() => _activeSegment = index);
-          AgroDataBus.instance.controlTabSegment.value = index;
-        },
+        onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          constraints: const BoxConstraints(minHeight: AppTheme.minTouchHeight),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
           decoration: BoxDecoration(
             color: selected ? AppColors.primary : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
@@ -242,31 +229,21 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              Icon(
+                icon,
+                size: 17,
+                color: selected ? Colors.white : AppColors.olive,
+              ),
+              const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                     color: selected ? Colors.white : AppColors.olive,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: badgeFg,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -278,299 +255,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
     );
   }
 
-  // ===================== SEGMENTO 0: STOCK BAJO =====================
-  Widget _buildLowStockList(bool canReceive) {
-    if (_lowStock.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: const [
-          AgroEmptyState(
-            icon: Icons.verified_rounded,
-            iconColor: AppColors.success,
-            iconBg: AppColors.successLight,
-            title: 'Inventario en niveles óptimos',
-            subtitle: 'Ningún insumo se encuentra bajo su stock mínimo en este momento.',
-          ),
-        ],
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-      itemCount: _lowStock.length + 1,
-      itemBuilder: (context, index) {
-        if (index == _lowStock.length) {
-          return Container(
-            margin: const EdgeInsets.only(top: 4),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceSubtle,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.offline_bolt_outlined, size: 18, color: AppColors.textSecondary),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Las alertas de mínimo se calculan localmente en SQLite y funcionan 100% sin señal.',
-                    style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        final item = _lowStock[index];
-        final isCritical = item.stockStatus == StockStatusLevel.critical;
-        final deficit = (item.stockMinimo - item.stockActual).clamp(0.0, 999999.0);
-        final denom = item.stockMinimo <= 0 ? 1.0 : item.stockMinimo;
-        final ratio = (item.stockActual / denom).clamp(0.04, 1.0);
-        final barColor = isCritical ? AppColors.errorBar : AppColors.warningAccent;
-
-        return InkWell(
-          onTap: () {
-            Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => InsumoDetailScreen(insumo: item)))
-                .then((_) => _loadAll());
-          },
-          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AppColors.card,
-              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-              border: Border.all(
-                color: isCritical ? AppColors.errorBorder : AppColors.warningBorder,
-                width: 1.2,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AgroCategoryIcon(categoria: item.categoria, size: 42),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.nombre,
-                            style: const TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${item.codigo} · ${formatBodegaShort(item.bodega)}',
-                            style: AppTheme.metadataStyle,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    AgroStatusBadge(
-                      label: item.stockStatusLabel,
-                      tone: isCritical ? AgroBadgeTone.critical : AgroBadgeTone.warning,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 7,
-                    backgroundColor: AppColors.surfaceSubtle,
-                    valueColor: AlwaysStoppedAnimation<Color>(barColor),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Disponible: ${formatStockNumber(item.stockActual)} / Mín: ${formatStockNumber(item.stockMinimo)} ${item.unidadMedida}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                          if (deficit > 0)
-                            Text(
-                              'Déficit de ${formatStockNumber(deficit)} ${item.unidadMedida} para mínimo',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: isCritical ? AppColors.error : AppColors.warning,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (canReceive) ...[
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        height: 38,
-                        child: ElevatedButton.icon(
-                          onPressed: () => _abrirReposicionRapida(item),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.emeraldDark,
-                            minimumSize: const Size(0, 38),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                          ),
-                          icon: const Icon(Icons.add_rounded, size: 17),
-                          label: const Text('Reponer'),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // ===================== SEGMENTO 1: VENCIMIENTOS FEFO =====================
-  Widget _buildExpiryFefoList() {
-    if (_fefoInsumos.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: const [
-          AgroEmptyState(
-            icon: Icons.event_available_rounded,
-            iconColor: AppColors.success,
-            iconBg: AppColors.successLight,
-            title: 'Sin insumos con fecha de vencimiento',
-            subtitle: 'Asigna lote y vencimiento desde el catálogo para activar alertas automáticas FEFO.',
-          ),
-        ],
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-      itemCount: _fefoInsumos.length + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.infoLight.withOpacity(0.6),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.infoBorder),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.auto_awesome_outlined, size: 18, color: AppColors.info),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Ordenado por regla FEFO (First Expired, First Out): prioriza el consumo de los lotes más próximos a vencer.',
-                    style: TextStyle(fontSize: 12.5, color: AppColors.info, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        final item = _fefoInsumos[index - 1];
-        final tone = item.estaVencido
-            ? AgroBadgeTone.critical
-            : (item.proximoAVencer ? AgroBadgeTone.warning : AgroBadgeTone.optimal);
-        final borderColor = item.estaVencido
-            ? AppColors.errorBorder
-            : (item.proximoAVencer ? AppColors.warningBorder : AppColors.border);
-
-        return InkWell(
-          onTap: () {
-            Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => InsumoDetailScreen(insumo: item)))
-                .then((_) => _loadAll());
-          },
-          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AppColors.card,
-              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-              border: Border.all(color: borderColor, width: item.tieneAlertaVencimiento ? 1.2 : 1),
-            ),
-            child: Row(
-              children: [
-                AgroCategoryIcon(categoria: item.categoria, size: 42),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.nombre,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Lote ${item.lote ?? "S/N"} · Vence ${item.fechaVencimientoFormatted ?? "—"}',
-                        style: AppTheme.metadataStyle,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${formatBodegaShort(item.bodega)} · Stock: ${formatStockNumber(item.stockActual)} ${item.unidadMedida}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AgroStatusBadge(
-                  label: item.expiryBadgeLabel,
-                  tone: tone,
-                  compact: true,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // ===================== SEGMENTO 2: COLA DE ENVÍOS SYNC =====================
+  // ===================== TAB 1: ENVÍOS (COLA LOCAL SQLITE) =====================
   Widget _buildSyncQueueList() {
     final pendientesCount = _syncEvents.where((e) => e.syncStatus == 'PENDIENTE').length;
     final erroresCount = _syncEvents.where((e) => e.syncStatus == 'ERROR').length;
@@ -579,9 +264,9 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
       children: [
-        // Tarjeta de estado de red real + acción de sincronización
+        // Tarjeta Cola local (SQLite)
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppTheme.cardPadding),
           decoration: BoxDecoration(
             color: AppColors.card,
             borderRadius: BorderRadius.circular(AppTheme.cardRadius),
@@ -593,16 +278,17 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    _isOnline ? 'Conexión disponible' : 'Trabajando sin señal',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary,
+                  const Expanded(
+                    child: Text(
+                      'Cola local (SQLite)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.itemTitleStyle,
                     ),
                   ),
+                  const SizedBox(width: 8),
                   AgroStatusBadge(
-                    label: _isOnline ? 'Lista para enviar' : 'Modo Offline',
+                    label: _isOnline ? 'En línea' : 'Modo Offline',
                     tone: _isOnline ? AgroBadgeTone.optimal : AgroBadgeTone.warning,
                     icon: _isOnline ? Icons.wifi_rounded : Icons.wifi_off_rounded,
                   ),
@@ -613,7 +299,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                 children: [
                   _buildMiniSyncCounter('Pendientes', pendientesCount, AppColors.warning),
                   const SizedBox(width: 8),
-                  _buildMiniSyncCounter('Con error', erroresCount, AppColors.error),
+                  _buildMiniSyncCounter('Errores', erroresCount, AppColors.error),
                   const SizedBox(width: 8),
                   _buildMiniSyncCounter('Enviados', enviadosCount, AppColors.success),
                 ],
@@ -628,7 +314,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                         child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                       )
                     : const Icon(Icons.sync_rounded, size: 20),
-                label: Text(_isSyncing ? 'Sincronizando...' : 'Sincronizar ahora'),
+                label: Text(_isSyncing ? 'Sincronizando...' : 'Sincronizar'),
               ),
             ],
           ),
@@ -641,7 +327,8 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
             iconColor: AppColors.success,
             iconBg: AppColors.successLight,
             title: 'Cola de envíos al día',
-            subtitle: 'Todos los movimientos registrados en terreno se encolan aquí automáticamente con respaldo idempotente UUID.',
+            subtitle:
+                'Todos los movimientos registrados en terreno se encolan aquí automáticamente con respaldo idempotente UUID.',
           )
         else
           ..._syncEvents.map((tx) {
@@ -673,6 +360,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Text(
@@ -681,6 +369,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
                             color: AppColors.textPrimary,
+                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
                       ),
@@ -697,7 +386,7 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                   const SizedBox(height: 4),
                   Text(sub, style: AppTheme.metadataStyle),
                   if (isErr) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
@@ -706,12 +395,8 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                               await DatabaseHelper.instance.reintentarTransaccionError(tx.clientUuid);
                               await _sincronizarAhora();
                             },
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 38),
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                            ),
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: const Text('Reintentar', style: TextStyle(fontSize: 12.5)),
+                            icon: const Icon(Icons.refresh_rounded, size: 17),
+                            label: const Text('Reintentar', style: TextStyle(fontSize: 13)),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -723,13 +408,11 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                               widget.onSynced?.call();
                             },
                             style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 38),
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
                               foregroundColor: AppColors.error,
                               side: const BorderSide(color: AppColors.errorBorder),
                             ),
-                            icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                            label: const Text('Descartar', style: TextStyle(fontSize: 12.5)),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                            label: const Text('Descartar', style: TextStyle(fontSize: 13)),
                           ),
                         ),
                       ],
@@ -766,9 +449,278 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
             const SizedBox(height: 2),
             Text(
               label,
-              style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // ===================== TAB 2: ALERTAS UNIFICADAS (STOCK BAJO + FEFO) =====================
+  Widget _buildUnifiedAlertsList(bool canReceive) {
+    if (_lowStock.isEmpty && _fefoAlerts.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(AppTheme.screenPadding),
+        children: const [
+          AgroEmptyState(
+            icon: Icons.verified_rounded,
+            iconColor: AppColors.success,
+            iconBg: AppColors.successLight,
+            title: 'Sin alertas activas',
+            subtitle:
+                'Todos los insumos están sobre su stock mínimo y no hay lotes vencidos o próximos a vencer.',
+          ),
+        ],
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: [
+        if (_lowStock.isNotEmpty) ...[
+          _buildSectionHeader(
+            title: 'Insumos bajo mínimo',
+            count: _lowStock.length,
+            tone: AgroBadgeTone.critical,
+          ),
+          const SizedBox(height: 8),
+          ..._lowStock.map((item) => _buildLowStockCard(item, canReceive)),
+          const SizedBox(height: 8),
+        ],
+        if (_fefoAlerts.isNotEmpty) ...[
+          _buildSectionHeader(
+            title: 'Alertas FEFO de vencimiento',
+            count: _fefoAlerts.length,
+            tone: _fefoAlerts.any((i) => i.estaVencido)
+                ? AgroBadgeTone.critical
+                : AgroBadgeTone.warning,
+          ),
+          const SizedBox(height: 8),
+          ..._fefoAlerts.map(_buildFefoAlertCard),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSectionHeader({
+    required String title,
+    required int count,
+    required AgroBadgeTone tone,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(title.toUpperCase(), style: AppTheme.sectionLabelStyle),
+        AgroStatusBadge(label: '$count', tone: tone, compact: true),
+      ],
+    );
+  }
+
+  Widget _buildLowStockCard(InsumoModel item, bool canReceive) {
+    final isCritical = item.stockStatus == StockStatusLevel.critical;
+    final deficit = (item.stockMinimo - item.stockActual).clamp(0.0, 999999.0);
+    final denom = item.stockMinimo <= 0 ? 1.0 : item.stockMinimo;
+    final ratio = (item.stockActual / denom).clamp(0.04, 1.0);
+    final barColor = isCritical ? AppColors.errorBar : AppColors.warningAccent;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: () {
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => InsumoDetailScreen(insumo: item)))
+              .then((_) => _loadAll());
+        },
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            border: Border.all(
+              color: isCritical ? AppColors.errorBorder : AppColors.warningBorder,
+              width: 1.1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AgroCategoryIcon(categoria: item.categoria, size: 42),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.nombre,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${item.codigo} · ${formatBodegaShort(item.bodega)}',
+                          style: AppTheme.metadataStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AgroStatusBadge(
+                    label: item.stockStatusLabel,
+                    tone: isCritical ? AgroBadgeTone.critical : AgroBadgeTone.warning,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 7,
+                  backgroundColor: AppColors.surfaceSubtle,
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Disponible: ${formatStockNumber(item.stockActual)} / Mín: ${formatStockNumber(item.stockMinimo)} ${item.unidadMedida}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        if (deficit > 0)
+                          Text(
+                            'Déficit de ${formatStockNumber(deficit)} ${item.unidadMedida}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isCritical ? AppColors.error : AppColors.warning,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (canReceive) ...[
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: () => _abrirReposicionRapida(item),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.emeraldDark,
+                        minimumSize: const Size(0, AppTheme.minTouchHeight),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Reponer'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFefoAlertCard(InsumoModel item) {
+    final expired = item.estaVencido;
+    final badgeLabel = expired ? 'Vencido · Retirar de uso' : 'Por vencer';
+    final tone = expired ? AgroBadgeTone.critical : AgroBadgeTone.warning;
+    final borderColor = expired ? AppColors.errorBorder : AppColors.warningBorder;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: () {
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => InsumoDetailScreen(insumo: item)))
+              .then((_) => _loadAll());
+        },
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            border: Border.all(color: borderColor, width: 1.1),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AgroCategoryIcon(categoria: item.categoria, size: 42),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.nombre,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Lote ${item.lote ?? "S/N"} · ${item.expiryBadgeLabel} (${item.fechaVencimientoFormatted ?? "—"})',
+                      style: AppTheme.metadataStyle,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        AgroStatusBadge(
+                          label: badgeLabel,
+                          tone: tone,
+                          compact: true,
+                        ),
+                        Text(
+                          '${formatBodegaShort(item.bodega)} · ${formatStockNumber(item.stockActual)} ${item.unidadMedida}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

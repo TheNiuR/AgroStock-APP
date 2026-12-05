@@ -18,6 +18,7 @@ class InsumoModel {
   final String? lote; // Número de lote para control FEFO
   final String? fechaVencimiento; // ISO YYYY-MM-DD (nullable si no vence)
   final int diasResguardoLeche; // Días de resguardo de leche (fármacos lechería)
+  final double precioReferencia; // Costo/precio unitario referencial en CLP
 
   InsumoModel({
     required this.id,
@@ -35,6 +36,7 @@ class InsumoModel {
     this.lote,
     this.fechaVencimiento,
     this.diasResguardoLeche = 0,
+    this.precioReferencia = 0.0,
   });
 
   bool get bajoStock => stockActual <= stockMinimo;
@@ -141,6 +143,7 @@ class InsumoModel {
     String? lote,
     String? fechaVencimiento,
     int? diasResguardoLeche,
+    double? precioReferencia,
   }) {
     return InsumoModel(
       id: id ?? this.id,
@@ -158,6 +161,7 @@ class InsumoModel {
       lote: lote ?? this.lote,
       fechaVencimiento: fechaVencimiento ?? this.fechaVencimiento,
       diasResguardoLeche: diasResguardoLeche ?? this.diasResguardoLeche,
+      precioReferencia: precioReferencia ?? this.precioReferencia,
     );
   }
 
@@ -165,6 +169,7 @@ class InsumoModel {
     final rawDiio = map['requires_diio'] ?? map['requiresDiio'];
     final rawActivo = map['activo'];
     final rawResguardo = map['dias_resguardo_leche'] ?? map['diasResguardoLeche'] ?? 0;
+    final rawPrecio = map['precio_referencia'] ?? map['precioReferencia'] ?? 0.0;
     return InsumoModel(
       id: map['id']?.toString() ?? '',
       codigo: map['codigo'] ?? '',
@@ -183,6 +188,9 @@ class InsumoModel {
       diasResguardoLeche: rawResguardo is int
           ? rawResguardo
           : int.tryParse(rawResguardo.toString()) ?? 0,
+      precioReferencia: rawPrecio is num
+          ? rawPrecio.toDouble()
+          : double.tryParse(rawPrecio.toString()) ?? 0.0,
     );
   }
 
@@ -203,6 +211,7 @@ class InsumoModel {
       'lote': lote,
       'fecha_vencimiento': fechaVencimiento,
       'dias_resguardo_leche': diasResguardoLeche,
+      'precio_referencia': precioReferencia,
     };
   }
 }

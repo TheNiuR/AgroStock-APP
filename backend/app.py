@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import get_settings
 from backend.database import get_db, get_session_maker
 from backend.mongo_outbox import process_outbox_pending
-from backend.routers import admin, auth, insumos, movimientos
+from backend.routers import admin, auth, compras, insumos, movimientos
 from backend.seed import init_db_and_seed
 
 logger = logging.getLogger("agrostock.api")
@@ -91,6 +91,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(insumos.router)
     app.include_router(movimientos.router)
+    app.include_router(compras.router)
     app.include_router(admin.router)
 
     return app

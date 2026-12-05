@@ -266,3 +266,164 @@ class AgroHeader extends StatelessWidget {
     );
   }
 }
+
+/// Barra superior compacta del Shell `AgroStock Field` (Stitch):
+/// - Logo `Icons.agriculture_rounded` + título/subtítulo clicable (`onTapBrand`)
+/// - Píldora reactiva de conectividad/sincronización clicable (`onTapNetwork`)
+/// - Avatar circular con iniciales del usuario clicable (`onTapProfile`)
+class AgroFieldTopBar extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final String userInitials;
+  final VoidCallback? onTapBrand;
+  final VoidCallback? onTapNetwork;
+  final VoidCallback? onTapProfile;
+  final bool darkVariant;
+
+  const AgroFieldTopBar({
+    super.key,
+    this.title = 'AgroStock',
+    this.subtitle = 'Agrícola Moncopulli',
+    this.userInitials = 'AS',
+    this.onTapBrand,
+    this.onTapNetwork,
+    this.onTapProfile,
+    this.darkVariant = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = darkVariant ? AppColors.primary : AppColors.card;
+    final titleColor = darkVariant ? Colors.white : AppColors.textPrimary;
+    final subColor = darkVariant ? AppColors.headerSub : AppColors.textSecondary;
+    final logoBg = darkVariant ? AppColors.headerBtn : AppColors.surfaceLow;
+    final logoColor = darkVariant ? Colors.white : AppColors.primary;
+    final initials = userInitials.trim().isEmpty
+        ? 'AS'
+        : userInitials.trim().toUpperCase();
+    final avatarText = initials.length > 2 ? initials.substring(0, 2) : initials;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        border: darkVariant
+            ? null
+            : const Border(
+                bottom: BorderSide(color: AppColors.border, width: 1),
+              ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: onTapBrand == null
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      onTapBrand!();
+                    },
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: logoBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: darkVariant
+                            ? null
+                            : Border.all(color: AppColors.border, width: 1),
+                      ),
+                      child: Icon(
+                        Icons.agriculture_rounded,
+                        color: logoColor,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: titleColor,
+                              letterSpacing: -0.2,
+                              height: 1.15,
+                            ),
+                          ),
+                          if (subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: subColor,
+                                height: 1.2,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          AgroNetworkPill(
+            onDarkSurface: darkVariant,
+            onTap: onTapNetwork,
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: darkVariant ? AppColors.headerBtn : AppColors.primary,
+            shape: const CircleBorder(),
+            child: InkWell(
+              onTap: onTapProfile == null
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      onTapProfile!();
+                    },
+              customBorder: const CircleBorder(),
+              child: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: darkVariant
+                      ? Border.all(color: const Color(0x44FFFFFF), width: 1)
+                      : null,
+                ),
+                child: Text(
+                  avatarText,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

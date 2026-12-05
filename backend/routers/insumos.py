@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.database import get_db
-from backend.models import Animal, Bodega, Categoria, Producto, RegistroAuditoria, Usuario
+from backend.models import Animal, Bodega, Categoria, Producto, Proveedor, RegistroAuditoria, Usuario
 from backend.schemas import InsumoOut, ProductoCreate, ProductoUpdate
 from backend.security import Permission, get_current_user, normalize_diio, require_permission
 from backend.supabase_mirror import (
@@ -32,6 +32,10 @@ def _to_insumo_out(p: Producto) -> InsumoOut:
         requires_diio=bool(p.categoria.exige_trazabilidad),
         bodega=p.bodega.nombre_ubicacion,
         bajo_stock=float(p.stock_actual) <= float(p.stock_minimo),
+        precio_referencia=float(p.precio_referencia or 0.0),
+        lote=p.lote,
+        fecha_vencimiento=p.fecha_vencimiento,
+        dias_resguardo_leche=int(p.dias_resguardo_leche or 0),
     )
 
 
@@ -113,6 +117,10 @@ async def crear_producto(
         stock_actual=req.stock_actual,
         stock_minimo=req.stock_minimo,
         unidad_medida=req.unidad_medida.strip(),
+        precio_referencia=req.precio_referencia,
+        lote=req.lote.strip() if req.lote else None,
+        fecha_vencimiento=req.fecha_vencimiento.strip() if req.fecha_vencimiento else None,
+        dias_resguardo_leche=req.dias_resguardo_leche,
         activo=True,
     )
     db.add(prod)
@@ -175,6 +183,14 @@ async def actualizar_producto(
         prod.id_bodega = req.id_bodega
     if req.id_categoria is not None:
         prod.id_categoria = req.id_categoria
+    if req.precio_referencia is not None:
+        prod.precio_referencia = req.precio_referencia
+    if req.lote is not None:
+        prod.lote = req.lote.strip() or None
+    if req.fecha_vencimiento is not None:
+        prod.fecha_vencimiento = req.fecha_vencimiento.strip() or None
+    if req.dias_resguardo_leche is not None:
+        prod.dias_resguardo_leche = req.dias_resguardo_leche
     if req.activo is not None:
         prod.activo = req.activo
 
@@ -243,6 +259,47 @@ async def listar_categorias(
     ]
 
 
+@router.get("/api/v1/proveedores")
+async def listar_proveedores(
+    user: Usuario = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(Proveedor)
+            .where(Proveedor.activo.is_(True))
+            .order_by(Proveedor.id_proveedor.asc())
+        )
+    ).scalars().all()
+    return [
+        {
+            "id_proveedor": pr.id_proveedor,
+            "identificador": pr.identificador,
+            "razon_social": pr.razon_social,
+            "activo": pr.activo,
+        }
+        for pr in rows
+    ]
+
+
+@router.get("/api/v1/animales")
+async def listar_animales(
+    user: Usuario = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (await db.execute(select(Animal).order_by(Animal.diio.asc()))).scalars().all()
+    return [
+        {
+            "id_animal": a.id_animal,
+            "diio": a.diio,
+            "estado": a.estado,
+            "raza": a.raza,
+            "lote_sector": a.lote_sector,
+        }
+        for a in rows
+    ]
+
+
 @router.get("/api/v1/animales/{diio}")
 async def verificar_diio(
     diio: str,
@@ -262,4 +319,10 @@ async def verificar_diio(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"El animal {animal.diio} se encuentra INACTIVO.",
         )
-    return {"id_animal": animal.id_animal, "diio": animal.diio, "estado": animal.estado}
+    return {
+        "id_animal": animal.id_animal,
+        "diio": animal.diio,
+        "estado": animal.estado,
+        "raza": animal.raza,
+        "lote_sector": animal.lote_sector,
+    }

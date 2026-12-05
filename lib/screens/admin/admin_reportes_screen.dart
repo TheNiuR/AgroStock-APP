@@ -4,7 +4,6 @@ import '../../core/constants/api_constants.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/agro_header.dart';
 import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
 import '../../services/auth_service.dart';
@@ -33,7 +32,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
   @override
   void initState() {
     super.initState();
-    _activeTab = widget.initialTab;
+    _activeTab = widget.initialTab == 'Inventario CRUD' ? 'Inventario' : widget.initialTab;
     _loadAdminData();
   }
 
@@ -77,7 +76,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
   ({String label, AgroBadgeTone tone}) _rolBadge(String rol) {
     switch (rol.toUpperCase()) {
       case 'OPERARIO_SANITARIO':
-        return (label: 'Sanitario', tone: AgroBadgeTone.info);
+        return (label: 'Operario Sanitario', tone: AgroBadgeTone.info);
       case 'ASISTENTE_BODEGA':
         return (label: 'Bodeguero', tone: AgroBadgeTone.optimal);
       case 'ADMINISTRADOR':
@@ -89,7 +88,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
 
   Future<void> _restablecerPinDialog(Map<String, dynamic> u) async {
     final pinCtrl = TextEditingController(text: '123456');
-    await showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.card,
@@ -110,15 +109,23 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
             children: [
               Text(
                 'Restablecer PIN · ${u['nombre']}',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
               ),
               const SizedBox(height: 6),
-              Text('RUT: ${u['rut']} · Rol: ${u['rol']}', style: AppTheme.metadataStyle),
+              Text(
+                '${u['rut']} · ${_rolBadge(u['rol'].toString()).label}',
+                style: AppTheme.monoStyle.copyWith(color: AppColors.textSecondary),
+              ),
               const SizedBox(height: 14),
               TextField(
                 controller: pinCtrl,
                 keyboardType: TextInputType.number,
                 maxLength: 6,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(labelText: 'Nuevo PIN de 6 dígitos'),
               ),
               const SizedBox(height: 10),
@@ -131,6 +138,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                     rol: u['rol'].toString(),
                     pin: pinCtrl.text.trim(),
                     activo: (u['activo'] ?? 1) == 1,
+                    usuarioAdmin: AuthService.instance.currentUser?.nombre ?? 'Administrador',
                   );
                   HapticFeedback.mediumImpact();
                   if (ctx.mounted) Navigator.of(ctx).pop();
@@ -159,7 +167,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
     final pinCtrl = TextEditingController(text: '123456');
     String rol = 'OPERARIO';
 
-    await showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.card,
@@ -183,7 +191,11 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                   children: [
                     const Text(
                       'Nuevo usuario autorizado',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -198,10 +210,10 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       value: rol,
-                      decoration: const InputDecoration(labelText: 'Rol'),
+                      decoration: const InputDecoration(labelText: 'Rol RBAC'),
                       items: const [
                         DropdownMenuItem(value: 'OPERARIO', child: Text('Operario')),
-                        DropdownMenuItem(value: 'OPERARIO_SANITARIO', child: Text('Sanitario (DIIO)')),
+                        DropdownMenuItem(value: 'OPERARIO_SANITARIO', child: Text('Operario Sanitario')),
                         DropdownMenuItem(value: 'ASISTENTE_BODEGA', child: Text('Bodeguero')),
                         DropdownMenuItem(value: 'ADMINISTRADOR', child: Text('Administrador')),
                       ],
@@ -214,6 +226,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                       controller: pinCtrl,
                       keyboardType: TextInputType.number,
                       maxLength: 6,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       decoration: const InputDecoration(labelText: 'PIN de 6 dígitos'),
                     ),
                     const SizedBox(height: 10),
@@ -233,6 +246,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                           rol: rol,
                           pin: pinVal,
                           activo: true,
+                          usuarioAdmin: AuthService.instance.currentUser?.nombre ?? 'Administrador',
                         );
                         HapticFeedback.mediumImpact();
                         if (ctx.mounted) Navigator.of(ctx).pop();
@@ -266,7 +280,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
       text: bodegaActual?['responsable']?.toString() ?? 'Administrador General',
     );
 
-    await showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.card,
@@ -287,7 +301,11 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
             children: [
               Text(
                 isEdit ? 'Editar bodega' : 'Nueva bodega',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -308,6 +326,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
               ElevatedButton(
                 onPressed: () async {
                   if (nombreCtrl.text.trim().isEmpty) return;
+                  final adminName = AuthService.instance.currentUser?.nombre ?? 'Administrador';
                   if (isEdit) {
                     await DatabaseHelper.instance.actualizarBodegaLocal(
                       id: bodegaActual['id'] as int,
@@ -315,12 +334,14 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                       nombreNuevo: nombreCtrl.text,
                       sector: sectorCtrl.text.isEmpty ? 'Sector Principal' : sectorCtrl.text,
                       responsable: respCtrl.text,
+                      usuarioNombre: adminName,
                     );
                   } else {
                     await DatabaseHelper.instance.crearBodegaLocal(
                       nombre: nombreCtrl.text,
                       sector: sectorCtrl.text.isEmpty ? 'Sector Principal' : sectorCtrl.text,
                       responsable: respCtrl.text,
+                      usuarioNombre: adminName,
                     );
                   }
                   HapticFeedback.mediumImpact();
@@ -337,103 +358,145 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
   }
 
   Future<void> _abrirModalOpcionesCloud() async {
-    showModalBottomSheet(
+    HapticFeedback.selectionClick();
+    await showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
       ),
       builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Sincronización Cloud (Railway & Supabase)',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-              ),
-              const SizedBox(height: 12),
-              ListTile(
-                tileColor: AppColors.background,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: AppColors.border),
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Operaciones Cloud (Railway & Supabase)',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-                leading: const Icon(Icons.sync_rounded, color: AppColors.primary),
-                title: const Text('Sincronizar cola y catálogo ahora', style: TextStyle(fontWeight: FontWeight.w700)),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final res = await SyncService.instance.sincronizarColaPendiente();
-                  await SyncService.instance.sincronizarCatalogoDesdeApi();
-                  await _loadAdminData();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(res.mensaje), backgroundColor: AppColors.emeraldDark),
-                    );
-                  }
-                },
-              ),
-              const SizedBox(height: 10),
-              ListTile(
-                tileColor: AppColors.background,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: AppColors.border),
+                const SizedBox(height: 12),
+                ListTile(
+                  tileColor: AppColors.background,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: AppColors.border),
+                  ),
+                  leading: const Icon(Icons.sync_rounded, color: AppColors.primary),
+                  title: const Text(
+                    'Sincronizar cola y catálogo',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final res = await SyncService.instance.sincronizarColaPendiente();
+                    await SyncService.instance.sincronizarCatalogoDesdeApi();
+                    await SyncService.instance.sincronizarAnimalesDesdeApi();
+                    await _loadAdminData();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(res.mensaje), backgroundColor: AppColors.emeraldDark),
+                      );
+                    }
+                  },
                 ),
-                leading: const Icon(Icons.storage_outlined, color: AppColors.primary),
-                title: const Text('Forzar réplica Railway → Supabase', style: TextStyle(fontWeight: FontWeight.w700)),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final res = await SyncService.instance.postAdminAction(ApiConstants.adminSyncSupabase);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(res.ok ? 'Réplica hacia Supabase completada.' : res.message),
-                        backgroundColor: res.ok ? AppColors.emeraldDark : AppColors.warning,
-                      ),
-                    );
-                  }
-                },
-              ),
-              const SizedBox(height: 10),
-              ListTile(
-                tileColor: AppColors.errorLight,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: AppColors.errorBorder),
-                ),
-                leading: const Icon(Icons.cleaning_services_outlined, color: AppColors.error),
-                title: const Text(
-                  'Limpiar bases de datos (SQLite + Cloud)',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.error),
-                ),
-                subtitle: const Text(
-                  'Elimina movimientos, cola de envíos y auditoría para iniciar pruebas limpias',
-                  style: TextStyle(fontSize: 12, color: AppColors.error),
-                ),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  await DatabaseHelper.instance.limpiarDatosTransaccionalesLocales();
-                  final res = await SyncService.instance.postAdminAction(ApiConstants.adminResetTransacciones);
-                  await SyncService.instance.sincronizarCatalogoDesdeApi();
-                  await _loadAdminData();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          res.ok
-                              ? 'Bases de datos local y cloud limpiadas correctamente.'
-                              : 'SQLite local limpiada (${res.message}).',
+                const SizedBox(height: 10),
+                ListTile(
+                  tileColor: AppColors.background,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: AppColors.border),
+                  ),
+                  leading: const Icon(Icons.storage_outlined, color: AppColors.primary),
+                  title: const Text(
+                    'Sync Supabase',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Forzar réplica inmediata hacia PostgreSQL/Supabase',
+                    style: AppTheme.metadataStyle,
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final res = await SyncService.instance.postAdminAction(ApiConstants.adminSyncSupabase);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(res.ok ? 'Réplica hacia Supabase completada.' : res.message),
+                          backgroundColor: res.ok ? AppColors.emeraldDark : AppColors.warning,
                         ),
-                        backgroundColor: res.ok ? AppColors.emeraldDark : AppColors.warning,
+                      );
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                ListTile(
+                  tileColor: AppColors.errorLight,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: AppColors.errorBorder),
+                  ),
+                  leading: const Icon(Icons.cleaning_services_outlined, color: AppColors.error),
+                  title: const Text(
+                    'Reset transacciones',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.error),
+                  ),
+                  subtitle: const Text(
+                    'Limpia movimientos, cola offline y auditoría (SQLite + Cloud)',
+                    style: TextStyle(fontSize: 12, color: AppColors.error),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (dCtx) => AlertDialog(
+                        title: const Text('Confirmar reset de transacciones'),
+                        content: const Text(
+                          'Se eliminarán las transacciones locales y remotas para reiniciar las pruebas con catálogo base.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop(false),
+                            child: const Text('Cancelar'),
+                          ),
+                          ElevatedButton(
+                            onPressed: () => Navigator.of(dCtx).pop(true),
+                            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+                            child: const Text('Resetear'),
+                          ),
+                        ],
                       ),
                     );
-                  }
-                },
-              ),
-            ],
+                    if (confirmed != true) return;
+
+                    await DatabaseHelper.instance.limpiarDatosTransaccionalesLocales();
+                    final res = await SyncService.instance.postAdminAction(
+                      ApiConstants.adminResetTransacciones,
+                    );
+                    await SyncService.instance.sincronizarCatalogoDesdeApi();
+                    await _loadAdminData();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            res.ok
+                                ? 'Transacciones local y cloud reseteadas.'
+                                : 'SQLite local limpia (${res.message}).',
+                          ),
+                          backgroundColor: res.ok ? AppColors.emeraldDark : AppColors.warning,
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -442,7 +505,12 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const tabs = ['Usuarios', 'Inventario CRUD', 'Bodegas', 'Auditoría'];
+    final tabs = [
+      (key: 'Usuarios', label: 'Usuarios'),
+      (key: 'Bodegas', label: 'Bodegas (${_bodegas.length})'),
+      (key: 'Inventario', label: 'Inventario CRUD'),
+      (key: 'Auditoría', label: 'Auditoría'),
+    ];
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -466,17 +534,76 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            AgroHeader(
-              title: 'Administración',
-              subtitle: 'Panel exclusivo de Administrador',
-              onBack: Navigator.of(context).canPop() ? () => Navigator.of(context).pop() : null,
-              trailingActions: [
-                IconButton(
-                  tooltip: 'Sincronización Cloud',
-                  onPressed: _abrirModalOpcionesCloud,
-                  icon: const Icon(Icons.cloud_sync_outlined, color: AppColors.primary),
+            // Header limpio Stitch: Título Administración + badge RBAC Activo + Cloud menu
+            Container(
+              decoration: const BoxDecoration(
+                color: AppColors.card,
+                border: Border(
+                  bottom: BorderSide(color: AppColors.border, width: 1),
                 ),
-              ],
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              child: Row(
+                children: [
+                  if (Navigator.of(context).canPop()) ...[
+                    InkWell(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.of(context).pop();
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: const Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          color: AppColors.textPrimary,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Administración',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.screenTitleStyle,
+                        ),
+                        SizedBox(height: 1),
+                        Text(
+                          'Usuarios, bodegas, CRUD y auditoría',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.metadataStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const AgroStatusBadge(
+                    label: 'RBAC Activo',
+                    tone: AgroBadgeTone.optimal,
+                    icon: Icons.verified_user_outlined,
+                    compact: true,
+                  ),
+                  IconButton(
+                    tooltip: 'Opciones Cloud',
+                    onPressed: _abrirModalOpcionesCloud,
+                    icon: const Icon(Icons.cloud_sync_outlined, color: AppColors.primary),
+                  ),
+                ],
+              ),
             ),
 
             Padding(
@@ -490,9 +617,9 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                   itemBuilder: (context, idx) {
                     final t = tabs[idx];
                     return AgroFilterChipPill(
-                      label: t,
-                      selected: _activeTab == t,
-                      onTap: () => setState(() => _activeTab = t),
+                      label: t.label,
+                      selected: _activeTab == t.key,
+                      onTap: () => setState(() => _activeTab = t.key),
                     );
                   },
                 ),
@@ -518,10 +645,10 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
     switch (_activeTab) {
       case 'Usuarios':
         return _buildUsuariosSection();
-      case 'Inventario CRUD':
-        return _buildInventarioOverviewSection();
       case 'Bodegas':
         return _buildBodegasSection();
+      case 'Inventario':
+        return _buildInventarioOverviewSection();
       case 'Auditoría':
         return _buildAuditoriaSection();
       default:
@@ -530,13 +657,31 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
   }
 
   Widget _buildUsuariosSection() {
+    final adminName = AuthService.instance.currentUser?.nombre ?? 'Administrador';
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 90),
       children: [
+        if (_pendientesAprobacion.isNotEmpty) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('SOLICITUDES PENDIENTES', style: AppTheme.sectionLabelStyle),
+              AgroStatusBadge(
+                label: '${_pendientesAprobacion.length}',
+                tone: AgroBadgeTone.warning,
+                compact: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+
         ..._pendientesAprobacion.map((p) {
           final rut = p['rut']?.toString() ?? '22.222.222-2';
           final nombre = p['nombre']?.toString() ?? 'Solicitud de cuenta';
           final rol = p['rol']?.toString() ?? 'OPERARIO';
+          final roleBadge = _rolBadge(rol);
 
           return Container(
             margin: const EdgeInsets.only(bottom: 12),
@@ -549,61 +694,93 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Solicitud de cuenta pendiente',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.warning),
+                Row(
+                  children: [
+                    const Icon(Icons.person_add_outlined, color: AppColors.warning, size: 20),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Solicitud pendiente de aprobación',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.warning,
+                        ),
+                      ),
+                    ),
+                    AgroStatusBadge(
+                      label: roleBadge.label,
+                      tone: roleBadge.tone,
+                      compact: true,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Text(
-                  '$rut · $nombre ($rol)',
-                  style: const TextStyle(fontSize: 13, color: AppColors.warning),
+                  nombre,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 2),
+                Text(
+                  rut,
+                  style: AppTheme.monoStyle.copyWith(color: AppColors.warning),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
-                      child: SizedBox(
-                        height: 44,
-                        child: ElevatedButton(
-                          onPressed: () async {
-                            if (AuthService.instance.hasRemoteSession) {
-                              await SyncService.instance.resolverAprobacionUsuarioRemota(
-                                idUsuarioOIdentificador: rut,
-                                aprobar: true,
-                              );
-                            }
-                            await DatabaseHelper.instance.resolverAprobacionUsuario(rut: rut, aprobar: true);
-                            await _loadAdminData();
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Cuenta $rut aprobada y activada.'),
-                                  backgroundColor: AppColors.emeraldDark,
-                                ),
-                              );
-                            }
-                          },
-                          child: const Text('Aprobar'),
-                        ),
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          if (AuthService.instance.hasRemoteSession) {
+                            await SyncService.instance.resolverAprobacionUsuarioRemota(
+                              idUsuarioOIdentificador: rut,
+                              aprobar: true,
+                            );
+                          }
+                          await DatabaseHelper.instance.resolverAprobacionUsuario(
+                            rut: rut,
+                            aprobar: true,
+                            usuarioAdmin: adminName,
+                          );
+                          await _loadAdminData();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Cuenta $rut aprobada y activada.'),
+                                backgroundColor: AppColors.emeraldDark,
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Aprobar'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: SizedBox(
-                        height: 44,
-                        child: OutlinedButton(
-                          onPressed: () async {
-                            if (AuthService.instance.hasRemoteSession) {
-                              await SyncService.instance.resolverAprobacionUsuarioRemota(
-                                idUsuarioOIdentificador: rut,
-                                aprobar: false,
-                              );
-                            }
-                            await DatabaseHelper.instance.resolverAprobacionUsuario(rut: rut, aprobar: false);
-                            await _loadAdminData();
-                          },
-                          child: const Text('Rechazar'),
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          if (AuthService.instance.hasRemoteSession) {
+                            await SyncService.instance.resolverAprobacionUsuarioRemota(
+                              idUsuarioOIdentificador: rut,
+                              aprobar: false,
+                            );
+                          }
+                          await DatabaseHelper.instance.resolverAprobacionUsuario(
+                            rut: rut,
+                            aprobar: false,
+                            usuarioAdmin: adminName,
+                          );
+                          await _loadAdminData();
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.error,
+                          side: const BorderSide(color: AppColors.errorBorder),
                         ),
+                        child: const Text('Rechazar'),
                       ),
                     ),
                   ],
@@ -612,6 +789,18 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
             ),
           );
         }),
+
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('USUARIOS AUTORIZADOS', style: AppTheme.sectionLabelStyle),
+            Text(
+              '${_usuarios.length}',
+              style: AppTheme.monoStyle.copyWith(color: AppColors.textSecondary),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
 
         ..._usuarios.map((u) {
           final rut = u['rut']?.toString() ?? '';
@@ -633,12 +822,44 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
               children: [
                 Row(
                   children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: isActivo ? AppColors.oliveLight : AppColors.surfaceLow,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text(
+                        userInitials(nombre),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text(nombre, style: AppTheme.itemTitleStyle),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(nombre, style: AppTheme.itemTitleStyle),
+                          const SizedBox(height: 2),
+                          Text(
+                            rut,
+                            style: AppTheme.monoStyle.copyWith(
+                              fontSize: 12.5,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     Switch(
                       value: isActivo,
-                      activeColor: AppColors.primary,
+                      activeThumbColor: AppColors.primary,
                       onChanged: (v) async {
                         HapticFeedback.selectionClick();
                         await DatabaseHelper.instance.guardarUsuarioLocal(
@@ -646,35 +867,123 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                           nombre: nombre,
                           rol: rol,
                           activo: v,
+                          usuarioAdmin: adminName,
                         );
                         await _loadAdminData();
                       },
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                const Divider(height: 1),
+                const SizedBox(height: 8),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(rut, style: AppTheme.metadataStyle),
                     AgroStatusBadge(label: badge.label, tone: badge.tone, compact: true),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                InkWell(
-                  onTap: () => _restablecerPinDialog(u),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 4),
-                    child: Text(
-                      'Restablecer PIN',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.primary),
+                    TextButton.icon(
+                      onPressed: () => _restablecerPinDialog(u),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, AppTheme.minTouchHeight),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.lock_reset_rounded, size: 18),
+                      label: const Text('Restablecer PIN'),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),
           );
         }),
       ],
+    );
+  }
+
+  Widget _buildBodegasSection() {
+    final mapCount = <String, int>{};
+    for (final i in _insumos) {
+      mapCount[i.bodega] = (mapCount[i.bodega] ?? 0) + 1;
+    }
+
+    if (_bodegas.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(AppTheme.screenPadding),
+        children: const [
+          AgroEmptyState(
+            icon: Icons.warehouse_outlined,
+            title: 'Sin bodegas activas',
+            subtitle: 'Crea una bodega para organizar el inventario del predio.',
+          ),
+        ],
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 90),
+      itemCount: _bodegas.length,
+      itemBuilder: (context, index) {
+        final b = _bodegas[index];
+        final nombre = b['nombre'].toString();
+        final count = mapCount[nombre] ?? 0;
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.oliveLight,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(Icons.warehouse_outlined, color: AppColors.primary, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(nombre, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${b['sector']} · $count producto${count == 1 ? "" : "s"}',
+                      style: AppTheme.metadataStyle.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Editar bodega',
+                icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+                onPressed: () => _abrirModalFormularioBodega(bodegaActual: b),
+              ),
+              if (_bodegas.length > 1)
+                IconButton(
+                  tooltip: 'Desactivar bodega',
+                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
+                  onPressed: () async {
+                    await DatabaseHelper.instance.eliminarBodegaLocal(
+                      b['id'] as int,
+                      nombre,
+                      usuarioNombre: AuthService.instance.currentUser?.nombre ?? 'Administrador',
+                    );
+                    await _loadAdminData();
+                  },
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -697,7 +1006,12 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('${_insumos.length} productos activos', style: AppTheme.itemTitleStyle),
+                  Text(
+                    '${_insumos.length} productos activos',
+                    style: AppTheme.itemTitleStyle.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                   AgroStatusBadge(
                     label: '$lowCount bajo mínimo',
                     tone: lowCount > 0 ? AgroBadgeTone.warning : AgroBadgeTone.optimal,
@@ -706,10 +1020,10 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Gestiona SKU, presentaciones, lotes FEFO, vencimientos, resguardo de leche y conteos físicos.',
+                'Gestiona SKU, presentaciones, lotes FEFO, vencimientos, resguardo de leche y recepción de compras.',
                 style: AppTheme.metadataStyle,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
@@ -762,7 +1076,7 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                     children: [
                       Text(item.nombre, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
                       Text(
-                        '${item.codigo} · ${item.bodega.replaceAll("Bodega ", "")} · mín. ${formatStockNumber(item.stockMinimo)}',
+                        '${item.codigo} · ${formatBodegaShort(item.bodega)} · mín. ${formatStockNumber(item.stockMinimo)}',
                         style: AppTheme.metadataStyle,
                       ),
                     ],
@@ -785,78 +1099,16 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
     );
   }
 
-  Widget _buildBodegasSection() {
-    final mapCount = <String, int>{};
-    for (var i in _insumos) {
-      mapCount[i.bodega] = (mapCount[i.bodega] ?? 0) + 1;
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 90),
-      itemCount: _bodegas.length,
-      itemBuilder: (context, index) {
-        final b = _bodegas[index];
-        final nombre = b['nombre'].toString();
-        final count = mapCount[nombre] ?? 0;
-
-        return Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppColors.oliveLight,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: const Icon(Icons.warehouse_outlined, color: AppColors.primary, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(nombre, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 2),
-                    Text('${b['sector']} · $count productos', style: AppTheme.metadataStyle),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
-                onPressed: () => _abrirModalFormularioBodega(bodegaActual: b),
-              ),
-              if (_bodegas.length > 1)
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
-                  onPressed: () async {
-                    await DatabaseHelper.instance.eliminarBodegaLocal(b['id'] as int, nombre);
-                    await _loadAdminData();
-                  },
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildAuditoriaSection() {
     if (_auditoria.isEmpty) {
       return ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(AppTheme.screenPadding),
         children: const [
           AgroEmptyState(
             icon: Icons.fact_check_outlined,
             title: 'Sin eventos de auditoría',
-            subtitle: 'Las operaciones administrativas, ingresos, traspasos y ajustes quedarán auditados aquí.',
+            subtitle:
+                'Las operaciones administrativas, ingresos, traspasos y ajustes quedarán auditados aquí.',
           ),
         ],
       );
@@ -898,12 +1150,19 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(titulo, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 2),
-                    Text('$usuario · $hora', style: AppTheme.metadataStyle),
                     if (detalle.isNotEmpty) ...[
                       const SizedBox(height: 2),
-                      Text(detalle, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                      Text(detalle, style: AppTheme.metadataStyle),
                     ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '$usuario · $hora',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textMuted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ],
                 ),
               ),

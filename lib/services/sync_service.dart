@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 import '../core/constants/api_constants.dart';
 import '../core/database/database_helper.dart';
+import '../models/compra_model.dart';
 import '../models/insumo_model.dart';
 import 'auth_service.dart';
 
@@ -385,6 +386,19 @@ class SyncService {
           final localDelta = pendingDeltas[idStr] ?? 0.0;
           final effectiveStock = (remoteStock + localDelta).clamp(0.0, 999999999.0);
 
+          final rawPrecio = item['precio_referencia'];
+          final serverPrecio = rawPrecio is num
+              ? rawPrecio.toDouble()
+              : double.tryParse(rawPrecio?.toString() ?? '');
+          final effectivePrecio = (serverPrecio != null && serverPrecio > 0)
+              ? serverPrecio
+              : (existing?.precioReferencia ?? 0.0);
+
+          final rawResguardo = item['dias_resguardo_leche'];
+          final parsedResguardo = rawResguardo is int
+              ? rawResguardo
+              : int.tryParse(rawResguardo?.toString() ?? '');
+
           final insumo = InsumoModel(
             id: idStr,
             codigo: item['codigo'] ?? '',
@@ -399,9 +413,8 @@ class SyncService {
             presentacion: item['presentacion']?.toString() ?? existing?.presentacion,
             lote: item['lote']?.toString() ?? existing?.lote,
             fechaVencimiento: item['fecha_vencimiento']?.toString() ?? existing?.fechaVencimiento,
-            diasResguardoLeche: item['dias_resguardo_leche'] is int
-                ? item['dias_resguardo_leche'] as int
-                : (existing?.diasResguardoLeche ?? 0),
+            diasResguardoLeche: parsedResguardo ?? existing?.diasResguardoLeche ?? 0,
+            precioReferencia: effectivePrecio,
           );
           final rowMap = insumo.toMap();
           rowMap['synced'] = 1;
@@ -428,6 +441,81 @@ class SyncService {
       }
     } catch (_) {}
     return false;
+  }
+
+  /// Descarga el maestro de animales (DIIO) desde FastAPI y lo actualiza en SQLite.
+  Future<bool> sincronizarAnimalesDesdeApi() async {
+    if (!AuthService.instance.hasRemoteSession) return false;
+
+    try {
+      final resp = await _sendAuthorized(
+        (h) => http
+            .get(Uri.parse('${ApiConstants.baseUrl}${ApiConstants.animalesList}'), headers: h)
+            .timeout(const Duration(seconds: 7)),
+      );
+
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        final rawList = decoded is List
+            ? decoded
+            : (decoded is Map ? (decoded['animales'] ?? decoded['items'] ?? []) : []);
+        final animales = rawList
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        await DatabaseHelper.instance.syncAnimalesDesdeLista(animales);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Envía una compra/recepción registrada al endpoint `/api/v1/compras`.
+  Future<ApiActionResult> registrarCompraRemota(CompraModel compra) async {
+    if (!AuthService.instance.hasRemoteSession) {
+      return ApiActionResult(
+        ok: false,
+        message: 'Sesión offline sin token JWT. La compra quedó guardada localmente.',
+      );
+    }
+
+    try {
+      final resp = await _sendAuthorized(
+        (h) => http
+            .post(
+              Uri.parse('${ApiConstants.baseUrl}${ApiConstants.compras}'),
+              headers: h,
+              body: jsonEncode(compra.toApiPayload()),
+            )
+            .timeout(const Duration(seconds: 10)),
+      );
+
+      if (resp.statusCode == 200 || resp.statusCode == 201) {
+        dynamic decoded;
+        try {
+          decoded = jsonDecode(resp.body);
+        } catch (_) {}
+        await DatabaseHelper.instance.marcarCompraSincronizada(compra.id);
+        return ApiActionResult(
+          ok: true,
+          statusCode: resp.statusCode,
+          message: 'Compra sincronizada con el servidor.',
+          data: decoded,
+        );
+      }
+
+      String detail = 'Error HTTP ${resp.statusCode}';
+      try {
+        final err = jsonDecode(resp.body);
+        if (err is Map && err['detail'] != null) detail = err['detail'].toString();
+      } catch (_) {}
+      return ApiActionResult(ok: false, statusCode: resp.statusCode, message: detail);
+    } catch (_) {
+      return ApiActionResult(
+        ok: false,
+        message: 'Sin conexión: la compra quedó guardada localmente.',
+      );
+    }
   }
 
   /// Sincronización de creación/actualización de usuarios Admin hacia FastAPI.

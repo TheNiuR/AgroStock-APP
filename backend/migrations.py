@@ -23,6 +23,50 @@ _COLUMN_MIGRATIONS = [
         "ALTER TABLE movimiento ADD COLUMN id_bodega_destino INTEGER REFERENCES bodega(id_bodega)",
         "ALTER TABLE movimiento ADD COLUMN IF NOT EXISTS id_bodega_destino BIGINT REFERENCES bodega(id_bodega)",
     ),
+    # v003: Campos FEFO, precio referencia y resguardo lechero en producto
+    (
+        "2026_03_v003_producto_precio_referencia",
+        "producto",
+        "precio_referencia",
+        "ALTER TABLE producto ADD COLUMN precio_referencia NUMERIC(14,2) NOT NULL DEFAULT 0",
+        "ALTER TABLE producto ADD COLUMN IF NOT EXISTS precio_referencia NUMERIC(14,2) NOT NULL DEFAULT 0",
+    ),
+    (
+        "2026_03_v003_producto_lote",
+        "producto",
+        "lote",
+        "ALTER TABLE producto ADD COLUMN lote VARCHAR(60)",
+        "ALTER TABLE producto ADD COLUMN IF NOT EXISTS lote VARCHAR(60)",
+    ),
+    (
+        "2026_03_v003_producto_fecha_vencimiento",
+        "producto",
+        "fecha_vencimiento",
+        "ALTER TABLE producto ADD COLUMN fecha_vencimiento VARCHAR(20)",
+        "ALTER TABLE producto ADD COLUMN IF NOT EXISTS fecha_vencimiento VARCHAR(20)",
+    ),
+    (
+        "2026_03_v003_producto_dias_resguardo_leche",
+        "producto",
+        "dias_resguardo_leche",
+        "ALTER TABLE producto ADD COLUMN dias_resguardo_leche INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE producto ADD COLUMN IF NOT EXISTS dias_resguardo_leche INTEGER NOT NULL DEFAULT 0",
+    ),
+    # v004: Campos de trazabilidad animal (raza y lote_sector)
+    (
+        "2026_04_v004_animal_raza",
+        "animal",
+        "raza",
+        "ALTER TABLE animal ADD COLUMN raza VARCHAR(80)",
+        "ALTER TABLE animal ADD COLUMN IF NOT EXISTS raza VARCHAR(80)",
+    ),
+    (
+        "2026_04_v004_animal_lote_sector",
+        "animal",
+        "lote_sector",
+        "ALTER TABLE animal ADD COLUMN lote_sector VARCHAR(120)",
+        "ALTER TABLE animal ADD COLUMN IF NOT EXISTS lote_sector VARCHAR(120)",
+    ),
 ]
 
 

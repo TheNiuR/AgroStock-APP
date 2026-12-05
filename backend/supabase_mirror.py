@@ -295,6 +295,10 @@ def serialize_producto(p: Producto) -> dict[str, Any]:
         "stock_actual": float(p.stock_actual),
         "stock_minimo": float(p.stock_minimo),
         "unidad_medida": p.unidad_medida,
+        "precio_referencia": float(p.precio_referencia or 0.0),
+        "lote": p.lote,
+        "fecha_vencimiento": p.fecha_vencimiento,
+        "dias_resguardo_leche": int(p.dias_resguardo_leche or 0),
         "activo": p.activo,
     }
 
@@ -304,6 +308,8 @@ def serialize_animal(a: Animal) -> dict[str, Any]:
         "id_animal": a.id_animal,
         "diio": a.diio,
         "estado": a.estado,
+        "raza": a.raza,
+        "lote_sector": a.lote_sector,
     }
 
 

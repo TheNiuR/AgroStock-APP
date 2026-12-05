@@ -1,14 +1,17 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/agro_header.dart';
 import '../../core/widgets/agro_ui_components.dart';
 import '../../services/auth_service.dart';
 import '../../services/sync_service.dart';
 import '../home/main_navigation_screen.dart';
 import 'widgets/agrostock_logo.dart';
+import 'widgets/numeric_keypad.dart';
+import 'widgets/pin_dots_indicator.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -20,19 +23,54 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _rutController = TextEditingController(text: '14.821.903-K');
   String _pin = '';
+  bool _isPinVisible = false;
   bool _isLoading = false;
+  bool _isOnline = true;
   String? _errorMessage;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+
+  static const List<({String label, String rut})> _demoProfiles = [
+    (label: 'Bodega', rut: '16.222.333-4'),
+    (label: 'Operario', rut: '14.821.903-K'),
+    (label: 'Sanitario', rut: '17.333.444-5'),
+    (label: 'Admin', rut: '15.111.222-3'),
+  ];
 
   @override
   void initState() {
     super.initState();
-    _rutController.addListener(() {
-      if (mounted) setState(() {});
-    });
+    _rutController.addListener(_onRutChanged);
+    _checkConnectivity();
+    try {
+      _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+        if (mounted) {
+          setState(() {
+            _isOnline = results.any((r) => r != ConnectivityResult.none);
+          });
+        }
+      });
+    } catch (_) {}
+  }
+
+  void _onRutChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _checkConnectivity() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      if (mounted) {
+        setState(() {
+          _isOnline = results.any((r) => r != ConnectivityResult.none);
+        });
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _connectivitySub?.cancel();
+    _rutController.removeListener(_onRutChanged);
     _rutController.dispose();
     super.dispose();
   }
@@ -73,6 +111,16 @@ class _LoginScreenState extends State<LoginScreen> {
       HapticFeedback.selectionClick();
       setState(() {
         _pin = _pin.substring(0, _pin.length - 1);
+        _errorMessage = null;
+      });
+    }
+  }
+
+  void _onClearPin() {
+    if (_pin.isNotEmpty || _errorMessage != null) {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _pin = '';
         _errorMessage = null;
       });
     }
@@ -165,9 +213,15 @@ class _LoginScreenState extends State<LoginScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Solicitar creación de cuenta',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                        const Expanded(
+                          child: Text(
+                            'Solicitar creación de cuenta',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
                         ),
                         IconButton(
                           onPressed: () => Navigator.of(ctx).pop(),
@@ -191,7 +245,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      value: rolSolicitado,
+                      initialValue: rolSolicitado,
                       decoration: const InputDecoration(labelText: 'Rol solicitado'),
                       items: const [
                         DropdownMenuItem(value: 'OPERARIO', child: Text('Operario de terreno')),
@@ -237,9 +291,11 @@ class _LoginScreenState extends State<LoginScreen> {
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text(remoto.ok
-                                  ? 'Solicitud enviada · Pendiente de aprobación del Administrador.'
-                                  : 'Solicitud guardada localmente · ${remoto.message}'),
+                              content: Text(
+                                remoto.ok
+                                    ? 'Solicitud enviada · Pendiente de aprobación del Administrador.'
+                                    : 'Solicitud guardada localmente · ${remoto.message}',
+                              ),
                               backgroundColor: AppColors.emeraldDark,
                             ),
                           );
@@ -266,87 +322,79 @@ class _LoginScreenState extends State<LoginScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 42,
-                              height: 42,
-                              decoration: BoxDecoration(
-                                color: AppColors.primary,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.eco_outlined, color: Colors.white, size: 23),
-                            ),
-                            const SizedBox(width: 10),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'AgroStock',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.textPrimary,
-                                      letterSpacing: -0.3,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Bodega Lechería Moncopulli',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTheme.metadataStyle,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                  const Center(child: AgroStockLogo(height: 92)),
+                  const SizedBox(height: 8),
+
+                  // Badge Modo Online · Listo Offline
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: _isOnline ? AppColors.successLight : AppColors.warningLight,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _isOnline ? AppColors.successBorder : AppColors.warningBorder,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      const AgroNetworkPill(),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: _isOnline ? AppColors.emerald : AppColors.warningAccent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _isOnline
+                                  ? 'Modo Online · Listo Offline'
+                                  : 'Modo Offline · Listo Offline',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _isOnline ? AppColors.success : AppColors.warning,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 12),
 
-                  const Center(child: AgroStockLogo(height: 104)),
-                  const SizedBox(height: 10),
-
-                  // Perfiles rápidos de prueba (PIN 123456)
+                  // Perfiles rápidos demo (PIN 123456)
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _buildQuickRoleChip('Admin', '15.111.222-3'),
-                        const SizedBox(width: 6),
-                        _buildQuickRoleChip('Bodeguero', '16.222.333-4'),
-                        const SizedBox(width: 6),
-                        _buildQuickRoleChip('Sanitario', '17.333.444-5'),
-                        const SizedBox(width: 6),
-                        _buildQuickRoleChip('Operario', '14.821.903-K'),
+                        for (int i = 0; i < _demoProfiles.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 6),
+                          _buildQuickRoleChip(_demoProfiles[i].label, _demoProfiles[i].rut),
+                        ],
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
 
-                  // Tarjeta de acceso RUT + PIN
+                  // Tarjeta RUT + PIN
                   Container(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: AppColors.card,
                       borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-                      border: Border.all(color: AppColors.border),
+                      border: Border.all(color: AppColors.border, width: 1),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -355,11 +403,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: 6),
                         TextField(
                           controller: _rutController,
-                          style: const TextStyle(
+                          style: AppTheme.monoStyle.copyWith(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
                           decoration: const InputDecoration(hintText: '12.345.678-5'),
                         ),
@@ -380,7 +426,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 12,
                                   color: rutValido ? AppColors.success : AppColors.textSecondary,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -388,29 +434,28 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 14),
-
+                        const SizedBox(height: 12),
                         const Text('PIN de 6 dígitos', style: AppTheme.sectionLabelStyle),
-                        const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: List.generate(6, (index) {
-                            final filled = index < _pin.length;
-                            return AnimatedContainer(
-                              duration: const Duration(milliseconds: 120),
-                              margin: const EdgeInsets.symmetric(horizontal: 6),
-                              width: 16,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: filled ? AppColors.primary : Colors.white,
-                                border: Border.all(
-                                  color: filled ? AppColors.primary : AppColors.inputBorder,
-                                  width: 2,
-                                ),
-                              ),
+                        const SizedBox(height: 8),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final indicator = PinDotsIndicator(
+                              pin: _pin,
+                              maxLength: 6,
+                              isVisible: _isPinVisible,
+                              onToggleVisibility: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _isPinVisible = !_isPinVisible);
+                              },
                             );
-                          }),
+                            if (constraints.maxWidth < 300) {
+                              return FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: SizedBox(width: 300, child: indicator),
+                              );
+                            }
+                            return indicator;
+                          },
                         ),
                         const SizedBox(height: 8),
                         if (_errorMessage != null)
@@ -434,33 +479,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Teclado Numérico 3x4 ergonómico (altura mínima garantizada 52dp en todo viewport)
-                  GridView(
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      mainAxisExtent: 52,
-                      mainAxisSpacing: 8,
-                      crossAxisSpacing: 8,
-                    ),
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    children: [
-                      for (final d in ['1', '2', '3', '4', '5', '6', '7', '8', '9'])
-                        _buildKeyButton(d),
-                      const SizedBox.shrink(),
-                      _buildKeyButton('0'),
-                      Material(
-                        color: AppColors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(12),
-                        child: InkWell(
-                          onTap: _onBackspace,
-                          borderRadius: BorderRadius.circular(12),
-                          child: const Center(
-                            child: Icon(Icons.backspace_outlined, color: AppColors.olive, size: 22),
-                          ),
-                        ),
-                      ),
-                    ],
+                  // Teclado Numérico reutilizable (>= 48dp por tecla)
+                  NumericKeypad(
+                    onDigitPress: _onDigitPressed,
+                    onClear: _onClearPin,
+                    onBackspace: _onBackspace,
                   ),
                   const SizedBox(height: 14),
 
@@ -474,41 +497,20 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : const Text('Ingresar'),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
 
                   TextButton(
                     onPressed: _abrirModalCrearCuenta,
-                    child: const Text('Crear cuenta · pendiente de aprobación'),
+                    child: const Text('Solicitar creación de cuenta'),
+                  ),
+                  const SizedBox(height: 4),
+
+                  const Text(
+                    '¿Olvidaste tu PIN? Solicita reinicio al Administrador',
+                    textAlign: TextAlign.center,
+                    style: AppTheme.metadataStyle,
                   ),
                 ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildKeyButton(String digit) {
-    return Material(
-      color: AppColors.card,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: () => _onDigitPressed(digit),
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Center(
-            child: Text(
-              digit,
-              style: const TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-                fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),
           ),

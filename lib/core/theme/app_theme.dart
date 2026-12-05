@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 
 class AppTheme {
-  /// Sistema de espaciado y radios unificados (múltiplos de 4dp/8dp)
+  /// Sistema de espaciado y radios unificados AgroStock Field (múltiplos de 4dp/8dp)
   static const double screenPadding = 16.0;
   static const double cardGap = 12.0;
   static const double cardPadding = 16.0;
-  static const double cardRadius = 14.0;
-  static const double sheetRadius = 22.0;
+  static const double cardRadius = 12.0;
+  static const double sheetRadius = 24.0;
   static const double buttonRadius = 12.0;
   static const double minTouchHeight = 48.0;
 
@@ -17,6 +17,15 @@ class AppTheme {
     color: AppColors.textPrimary,
     fontFeatures: [FontFeature.tabularFigures()],
     letterSpacing: -0.5,
+  );
+
+  static const TextStyle monoStyle = TextStyle(
+    fontFamily: 'monospace',
+    fontFamilyFallback: ['RobotoMono', 'Courier New'],
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+    color: AppColors.textPrimary,
+    fontFeatures: [FontFeature.tabularFigures()],
   );
 
   static const TextStyle screenTitleStyle = TextStyle(
@@ -49,16 +58,31 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       scaffoldBackgroundColor: AppColors.background,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: AppColors.primary,
+      colorScheme: const ColorScheme.light(
         primary: AppColors.primary,
         onPrimary: Colors.white,
+        primaryContainer: AppColors.primaryContainer,
+        onPrimaryContainer: Colors.white,
         secondary: AppColors.emerald,
         onSecondary: Colors.white,
+        secondaryContainer: AppColors.secondaryContainer,
+        onSecondaryContainer: AppColors.textPrimary,
+        tertiary: AppColors.tertiary,
+        onTertiary: Colors.white,
+        tertiaryContainer: AppColors.tertiaryContainer,
+        onTertiaryContainer: AppColors.tertiary,
+        error: AppColors.error,
+        onError: Colors.white,
+        errorContainer: AppColors.errorLight,
+        onErrorContainer: AppColors.error,
         surface: AppColors.card,
         onSurface: AppColors.textPrimary,
-        error: AppColors.errorBar,
-        outline: AppColors.border,
+        onSurfaceVariant: AppColors.textSecondary,
+        surfaceContainerLowest: AppColors.card,
+        surfaceContainerLow: AppColors.surfaceLow,
+        surfaceContainer: AppColors.surfaceContainer,
+        outline: AppColors.outline,
+        outlineVariant: AppColors.border,
       ),
       dividerTheme: const DividerThemeData(
         color: AppColors.border,
@@ -81,7 +105,7 @@ class AppTheme {
           disabledBackgroundColor: AppColors.border,
           disabledForegroundColor: AppColors.textSecondary,
           elevation: 0,
-          minimumSize: const Size.fromHeight(52),
+          minimumSize: const Size.fromHeight(minTouchHeight),
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(buttonRadius),
@@ -97,8 +121,8 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           backgroundColor: Colors.white,
           foregroundColor: AppColors.primary,
-          side: const BorderSide(color: AppColors.primary, width: 1.5),
-          minimumSize: const Size.fromHeight(50),
+          side: const BorderSide(color: AppColors.border, width: 1),
+          minimumSize: const Size.fromHeight(minTouchHeight),
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 18),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(buttonRadius),
@@ -112,7 +136,7 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: AppColors.primary,
-          minimumSize: const Size(48, 44),
+          minimumSize: const Size(minTouchHeight, minTouchHeight),
           textStyle: const TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w700,
@@ -135,11 +159,11 @@ class AppTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(buttonRadius),
-          borderSide: const BorderSide(color: AppColors.border, width: 1.2),
+          borderSide: const BorderSide(color: AppColors.border, width: 1),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(buttonRadius),
-          borderSide: const BorderSide(color: AppColors.inputBorder, width: 1.2),
+          borderSide: const BorderSide(color: AppColors.border, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(buttonRadius),

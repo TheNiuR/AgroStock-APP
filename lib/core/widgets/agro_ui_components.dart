@@ -323,6 +323,36 @@ String formatStockNumber(double value) {
   return value.toStringAsFixed(1);
 }
 
+/// Formatea montos en pesos chilenos con separador de miles por punto (ej. 330000 -> '$330.000').
+String formatClp(double amount) {
+  final isNegative = amount < 0;
+  final digits = amount.abs().round().toString();
+  final buffer = StringBuffer();
+  for (int i = 0; i < digits.length; i++) {
+    final fromEnd = digits.length - i;
+    if (i > 0 && fromEnd % 3 == 0) {
+      buffer.write('.');
+    }
+    buffer.write(digits[i]);
+  }
+  return '${isNegative ? '-' : ''}\$${buffer.toString()}';
+}
+
+/// Extrae iniciales de un nombre completo (ej. 'Rosa Vera' -> 'RV', 'Rosa Vera · Bodeguera' -> 'RV').
+String userInitials(String nombre) {
+  final primaryPart = nombre.split('·').first.trim();
+  final words = primaryPart
+      .split(RegExp(r'\s+'))
+      .where((w) => w.isNotEmpty && RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]').hasMatch(w[0]))
+      .toList();
+  if (words.isEmpty) return 'AS';
+  if (words.length == 1) {
+    final w = words.first;
+    return (w.length >= 2 ? w.substring(0, 2) : w).toUpperCase();
+  }
+  return '${words[0][0]}${words[1][0]}'.toUpperCase();
+}
+
 /// Acorta nombres de bodega eliminando 'Bodega ' y 'Bodega de ' (evita "de Nutrición Animal").
 String formatBodegaShort(String bodega) {
   final cleaned = bodega.replaceFirst(RegExp(r'^Bodega\s+(de\s+)?', caseSensitive: false), '').trim();

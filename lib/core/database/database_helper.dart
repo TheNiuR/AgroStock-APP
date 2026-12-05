@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
+import '../../models/compra_model.dart';
 import '../../models/insumo_model.dart';
 import '../../models/sync_transaction_model.dart';
 import '../state/agro_data_bus.dart';
@@ -24,7 +25,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 9,
+      version: 10,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -120,6 +121,15 @@ class DatabaseHelper {
       await db.update('usuarios', {'token': null, 'refresh_token': null});
       await _migrateUsuariosV9(db);
     }
+    if (oldVersion < 10) {
+      // Migración v10: precios referenciales CLP en insumos, compras/compra_detalle y maestro de proveedores.
+      try {
+        await db.execute('ALTER TABLE insumos ADD COLUMN precio_referencia REAL NOT NULL DEFAULT 0.0');
+      } catch (_) {}
+      await _createComprasAndProveedoresTables(db);
+      await _seedProveedores(db);
+      await _enrichExistingCatalogWithPrecios(db);
+    }
   }
 
   Future<void> _migrateUsuariosV9(Database db) async {
@@ -167,6 +177,59 @@ class DatabaseHelper {
         );
       }
     }
+  }
+
+  Future<void> _enrichExistingCatalogWithPrecios(Database db) async {
+    final seedList = _buildSeedInsumos();
+    for (final item in seedList) {
+      if (item.precioReferencia <= 0) continue;
+      await db.update(
+        'insumos',
+        {'precio_referencia': item.precioReferencia},
+        where: 'id = ? AND (precio_referencia IS NULL OR precio_referencia <= 0)',
+        whereArgs: [item.id],
+      );
+    }
+  }
+
+  Future<void> _createComprasAndProveedoresTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS proveedores (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT NOT NULL UNIQUE,
+        rut TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS compras (
+        id TEXT PRIMARY KEY,
+        proveedor TEXT NOT NULL,
+        tipo_documento TEXT NOT NULL,
+        numero_folio TEXT NOT NULL,
+        monto_total REAL NOT NULL DEFAULT 0.0,
+        fecha TEXT NOT NULL,
+        rut_usuario TEXT NOT NULL,
+        sync_status TEXT NOT NULL DEFAULT 'PENDIENTE'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS compra_detalle (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        compra_id TEXT NOT NULL,
+        insumo_id TEXT NOT NULL,
+        insumo_codigo TEXT NOT NULL,
+        insumo_nombre TEXT NOT NULL,
+        cantidad REAL NOT NULL,
+        unidad_medida TEXT NOT NULL,
+        costo_unitario REAL NOT NULL DEFAULT 0.0,
+        subtotal REAL NOT NULL DEFAULT 0.0,
+        lote TEXT,
+        fecha_vencimiento TEXT,
+        FOREIGN KEY (compra_id) REFERENCES compras (id) ON DELETE CASCADE
+      )
+    ''');
   }
 
   Future<void> _createBodegasAndAuditoriaTables(Database db) async {
@@ -237,6 +300,7 @@ class DatabaseHelper {
         lote TEXT,
         fecha_vencimiento TEXT,
         dias_resguardo_leche INTEGER NOT NULL DEFAULT 0,
+        precio_referencia REAL NOT NULL DEFAULT 0.0,
         synced INTEGER NOT NULL DEFAULT 1
       )
     ''');
@@ -268,9 +332,11 @@ class DatabaseHelper {
 
     await _createBodegasAndAuditoriaTables(db);
     await _createAnimalesTable(db);
+    await _createComprasAndProveedoresTables(db);
 
     await _seedBodegas(db);
     await _seedAnimales(db);
+    await _seedProveedores(db);
     await _seedInitialData(db);
   }
 
@@ -346,6 +412,16 @@ class DatabaseHelper {
     }
   }
 
+  Future<void> _seedProveedores(Database db) async {
+    final proveedores = [
+      {'nombre': 'Insumos Agrícolas del Sur Ltda.', 'rut': '76.412.890-5'},
+      {'nombre': 'VetSur Osorno', 'rut': '77.298.410-3'},
+    ];
+    for (final p in proveedores) {
+      await db.insert('proveedores', p, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
   Future<void> _seedAnimales(Database db) async {
     final animales = [
       {
@@ -396,6 +472,7 @@ class DatabaseHelper {
         presentacion: 'Saco 25 kg',
         lote: 'URE-2608F',
         fechaVencimiento: null,
+        precioReferencia: 890.0,
       ),
       InsumoModel(
         id: '2',
@@ -411,6 +488,7 @@ class DatabaseHelper {
         presentacion: 'Bidón 20 L',
         lote: 'GLI-2705A',
         fechaVencimiento: _isoDateOffset(210),
+        precioReferencia: 6500.0,
       ),
       InsumoModel(
         id: '3',
@@ -426,6 +504,7 @@ class DatabaseHelper {
         presentacion: 'Saco 25 kg',
         lote: 'DAP-2607A',
         fechaVencimiento: null,
+        precioReferencia: 1150.0,
       ),
       InsumoModel(
         id: '4',
@@ -441,6 +520,7 @@ class DatabaseHelper {
         presentacion: 'Bidón 20 L',
         lote: 'ATR-2701B',
         fechaVencimiento: _isoDateOffset(135),
+        precioReferencia: 8900.0,
       ),
       InsumoModel(
         id: '5',
@@ -456,6 +536,7 @@ class DatabaseHelper {
         presentacion: 'Saco 25 kg',
         lote: 'SUL-2609A',
         fechaVencimiento: null,
+        precioReferencia: 680.0,
       ),
       InsumoModel(
         id: '6',
@@ -471,6 +552,7 @@ class DatabaseHelper {
         presentacion: 'Bidón 20 L',
         lote: 'HER-2702D',
         fechaVencimiento: _isoDateOffset(115),
+        precioReferencia: 7400.0,
       ),
       InsumoModel(
         id: '7',
@@ -486,6 +568,7 @@ class DatabaseHelper {
         presentacion: 'Saco 25 kg',
         lote: 'POT-2610K',
         fechaVencimiento: null,
+        precioReferencia: 790.0,
       ),
       InsumoModel(
         id: '8',
@@ -501,6 +584,7 @@ class DatabaseHelper {
         presentacion: 'Bolsa 5 kg',
         lote: 'MAN-2703A',
         fechaVencimiento: _isoDateOffset(165),
+        precioReferencia: 9800.0,
       ),
       InsumoModel(
         id: '9',
@@ -517,6 +601,7 @@ class DatabaseHelper {
         lote: 'CEF-2611A',
         fechaVencimiento: _isoDateOffset(14),
         diasResguardoLeche: 4,
+        precioReferencia: 4200.0,
       ),
       InsumoModel(
         id: '10',
@@ -532,6 +617,7 @@ class DatabaseHelper {
         presentacion: 'Bidón 20 L',
         lote: 'ALC-2702B',
         fechaVencimiento: _isoDateOffset(140),
+        precioReferencia: 2450.0,
       ),
       InsumoModel(
         id: '11',
@@ -547,6 +633,7 @@ class DatabaseHelper {
         presentacion: 'Bidón 20 L',
         lote: 'CIP-2609B',
         fechaVencimiento: _isoDateOffset(24),
+        precioReferencia: 2650.0,
       ),
       InsumoModel(
         id: '12',
@@ -562,6 +649,7 @@ class DatabaseHelper {
         presentacion: 'Saco 25 kg',
         lote: 'SAL-2704M',
         fechaVencimiento: _isoDateOffset(185),
+        precioReferencia: 1420.0,
       ),
       InsumoModel(
         id: '13',
@@ -578,6 +666,7 @@ class DatabaseHelper {
         lote: 'IVE-2512C',
         fechaVencimiento: _isoDateOffset(-3),
         diasResguardoLeche: 28,
+        precioReferencia: 24900.0,
       ),
     ];
   }
@@ -645,6 +734,8 @@ class DatabaseHelper {
     final db = await instance.database;
     await db.delete('sync_queue');
     await db.delete('auditoria_local');
+    await db.delete('compra_detalle');
+    await db.delete('compras');
     await db.delete(
       'usuarios',
       where: "rut NOT IN ('14.821.903-K', '15.111.222-3', '16.222.333-4', '17.333.444-5')",
@@ -656,6 +747,7 @@ class DatabaseHelper {
     }
     await _seedBodegas(db);
     await _seedAnimales(db);
+    await _seedProveedores(db);
     await refreshReactiveCounters(notifyVersion: true);
   }
 
@@ -685,6 +777,32 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getAllAnimales() async {
     final db = await instance.database;
     return await db.query('animales', orderBy: 'estado ASC, diio ASC');
+  }
+
+  /// Sincroniza el maestro de animales (DIIO) desde una lista entregada por FastAPI.
+  Future<void> syncAnimalesDesdeLista(List<Map<String, dynamic>> animales) async {
+    if (animales.isEmpty) return;
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      for (final raw in animales) {
+        final diio = normalizeDiioDigits((raw['diio'] ?? '').toString());
+        if (diio.isEmpty) continue;
+        final lote = (raw['lote_sector'] ?? raw['lote'] ?? raw['sector'] ?? 'Predio Moncopulli').toString().trim();
+        final raza = (raw['raza'] ?? 'Holstein Friesian').toString().trim();
+        final estado = (raw['estado'] ?? 'ACTIVO').toString().trim().toUpperCase();
+        await txn.insert(
+          'animales',
+          {
+            'diio': diio,
+            'lote': lote.isEmpty ? 'Predio Moncopulli' : lote,
+            'raza': raza.isEmpty ? 'Holstein Friesian' : raza,
+            'estado': estado.isEmpty ? 'ACTIVO' : estado,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+    await refreshReactiveCounters(notifyVersion: true);
   }
 
   Future<List<SyncTransactionModel>> getMovimientosPorDiio(String rawDiio) async {
@@ -839,13 +957,13 @@ class DatabaseHelper {
     await refreshReactiveCounters(notifyVersion: true);
   }
 
-  /// Devuelve el delta neto de stock (+INGRESO / -EGRESO) de movimientos aún PENDIENTE por insumo_id
-  /// para evitar que un refresco de catálogo desde la API pise operaciones offline sin enviar.
+  /// Devuelve el delta neto de stock (+INGRESO / -EGRESO) de movimientos aún PENDIENTE o ERROR reintentable
+  /// por insumo_id para evitar que un refresco de catálogo desde la API pise operaciones offline sin enviar.
   Future<Map<String, double>> getPendingStockDeltasByInsumo() async {
     final db = await instance.database;
     final rows = await db.query(
       'sync_queue',
-      where: "sync_status = 'PENDIENTE'",
+      where: "sync_status = 'PENDIENTE' OR (sync_status = 'ERROR' AND COALESCE(intentos, 0) < 5)",
     );
     final deltas = <String, double>{};
     for (final row in rows) {
@@ -1523,7 +1641,198 @@ class DatabaseHelper {
 
   Future<void> descartarTransaccionError(String clientUuid) async {
     final db = await instance.database;
-    await db.delete('sync_queue', where: 'client_uuid = ?', whereArgs: [clientUuid]);
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'sync_queue',
+        where: 'client_uuid = ?',
+        whereArgs: [clientUuid],
+      );
+      if (rows.isNotEmpty) {
+        final row = rows.first;
+        final insumoId = row['insumo_id']?.toString() ?? '';
+        final tipo = (row['tipo_movimiento'] ?? '').toString().toUpperCase();
+        final qty = (row['cantidad'] as num?)?.toDouble() ?? 0.0;
+        if (insumoId.isNotEmpty && qty > 0) {
+          final insumoRows = await txn.query(
+            'insumos',
+            where: 'id = ?',
+            whereArgs: [insumoId],
+          );
+          if (insumoRows.isNotEmpty) {
+            final currentStock = (insumoRows.first['stock_actual'] as num?)?.toDouble() ?? 0.0;
+            double? revertedStock;
+            if (tipo == 'EGRESO' || tipo == 'RETIRO') {
+              revertedStock = currentStock + qty;
+            } else if (tipo == 'INGRESO') {
+              revertedStock = (currentStock - qty).clamp(0.0, double.infinity);
+            }
+            if (revertedStock != null) {
+              await txn.update(
+                'insumos',
+                {'stock_actual': revertedStock},
+                where: 'id = ?',
+                whereArgs: [insumoId],
+              );
+            }
+          }
+        }
+        await txn.delete('sync_queue', where: 'client_uuid = ?', whereArgs: [clientUuid]);
+      }
+    });
+    await refreshReactiveCounters(notifyVersion: true);
+  }
+
+  // --- Operaciones de Compras y Proveedores (v10) ---
+
+  /// Registra una compra de forma transaccional:
+  /// inserta cabecera `compras` + líneas `compra_detalle`, suma stock en `insumos`,
+  /// encola movimientos `INGRESO` en `sync_queue` con `documentoReferencia` y deja auditoría local.
+  Future<CompraModel> registrarCompraLocal(
+    CompraModel compra, {
+    String usuarioNombre = 'Administrador',
+    bool encolarSync = true,
+  }) async {
+    final db = await instance.database;
+    final totalCalculado = compra.montoTotal > 0
+        ? compra.montoTotal
+        : compra.items.fold<double>(0.0, (acc, it) => acc + it.subtotal);
+    final compraFinal = compra.copyWith(montoTotal: totalCalculado);
+    final docRef = compraFinal.documentoReferencia;
+
+    await db.transaction((txn) async {
+      await txn.insert(
+        'compras',
+        compraFinal.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      if (compraFinal.proveedor.trim().isNotEmpty) {
+        await txn.insert(
+          'proveedores',
+          {'nombre': compraFinal.proveedor.trim(), 'rut': null},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+
+      for (final item in compraFinal.items) {
+        await txn.insert('compra_detalle', item.toMap(compraId: compraFinal.id));
+
+        final insumoRows = await txn.query(
+          'insumos',
+          where: 'id = ?',
+          whereArgs: [item.insumoId],
+        );
+
+        double? nuevoStock;
+        if (insumoRows.isNotEmpty) {
+          final currentStock = (insumoRows.first['stock_actual'] as num?)?.toDouble() ?? 0.0;
+          nuevoStock = currentStock + item.cantidad;
+          final updateInsumo = <String, Object?>{'stock_actual': nuevoStock};
+          if (item.lote != null && item.lote!.trim().isNotEmpty) {
+            updateInsumo['lote'] = item.lote!.trim().toUpperCase();
+          }
+          if (item.fechaVencimiento != null && item.fechaVencimiento!.trim().isNotEmpty) {
+            updateInsumo['fecha_vencimiento'] = item.fechaVencimiento!.trim();
+          }
+          if (item.costoUnitario > 0) {
+            updateInsumo['precio_referencia'] = item.costoUnitario;
+          }
+          await txn.update(
+            'insumos',
+            updateInsumo,
+            where: 'id = ?',
+            whereArgs: [item.insumoId],
+          );
+        }
+
+        if (encolarSync) {
+          final tx = SyncTransactionModel(
+            insumoId: item.insumoId,
+            insumoCodigo: item.insumoCodigo,
+            insumoNombre: item.insumoNombre,
+            tipoMovimiento: 'INGRESO',
+            cantidad: item.cantidad,
+            unidadMedida: item.unidadMedida,
+            observacion: 'Compra $docRef · ${compraFinal.proveedor}',
+            documentoReferencia: docRef,
+            fechaLocal: compraFinal.fecha,
+            rutUsuario: compraFinal.rutUsuario,
+            syncStatus: 'PENDIENTE',
+            stockResultante: nuevoStock,
+            lote: item.lote,
+          );
+          await txn.insert(
+            'sync_queue',
+            tx.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+
+      await txn.insert('auditoria_local', {
+        'titulo': 'Compra $docRef · ${compraFinal.proveedor}',
+        'detalle': '${compraFinal.items.length} ítem(s) • Total CLP \$${compraFinal.montoTotal.round()}',
+        'usuario': usuarioNombre,
+        'rol': 'ADMINISTRADOR',
+        'entidad': 'compra',
+        'accion': 'REGISTRAR_COMPRA',
+        'fecha': DateTime.now().toIso8601String(),
+      });
+    });
+
+    await refreshReactiveCounters(notifyVersion: true);
+    return compraFinal;
+  }
+
+  /// Lista compras registradas localmente (opcionalmente filtradas por mes 'YYYY-MM') con sus ítems.
+  Future<List<CompraModel>> getCompras({String? mes}) async {
+    final db = await instance.database;
+    final cleanMes = mes?.trim();
+    final rows = await db.query(
+      'compras',
+      where: (cleanMes != null && cleanMes.isNotEmpty) ? 'fecha LIKE ?' : null,
+      whereArgs: (cleanMes != null && cleanMes.isNotEmpty) ? ['$cleanMes%'] : null,
+      orderBy: 'fecha DESC',
+    );
+    if (rows.isEmpty) return [];
+
+    final ids = rows.map((r) => r['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
+    final itemsByCompra = <String, List<CompraItemModel>>{};
+    if (ids.isNotEmpty) {
+      final placeholders = List.filled(ids.length, '?').join(',');
+      final detailRows = await db.query(
+        'compra_detalle',
+        where: 'compra_id IN ($placeholders)',
+        whereArgs: ids,
+        orderBy: 'id ASC',
+      );
+      for (final d in detailRows) {
+        final cId = d['compra_id']?.toString() ?? '';
+        if (cId.isEmpty) continue;
+        itemsByCompra.putIfAbsent(cId, () => []).add(CompraItemModel.fromMap(d));
+      }
+    }
+
+    return rows.map((r) {
+      final cId = r['id']?.toString() ?? '';
+      return CompraModel.fromMap(r, items: itemsByCompra[cId] ?? const []);
+    }).toList();
+  }
+
+  /// Devuelve el maestro local de proveedores ordenado alfabéticamente.
+  Future<List<Map<String, dynamic>>> getAllProveedores() async {
+    final db = await instance.database;
+    return await db.query('proveedores', orderBy: 'nombre ASC');
+  }
+
+  Future<void> marcarCompraSincronizada(String compraId) async {
+    final db = await instance.database;
+    await db.update(
+      'compras',
+      {'sync_status': 'SINCRONIZADO'},
+      where: 'id = ?',
+      whereArgs: [compraId],
+    );
     await refreshReactiveCounters(notifyVersion: true);
   }
 }

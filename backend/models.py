@@ -80,6 +80,8 @@ class Producto(Base):
     __table_args__ = (
         CheckConstraint("stock_actual >= 0", name="ck_producto_stock_actual_nonneg"),
         CheckConstraint("stock_minimo >= 0", name="ck_producto_stock_minimo_nonneg"),
+        CheckConstraint("precio_referencia >= 0", name="ck_producto_precio_ref_nonneg"),
+        CheckConstraint("dias_resguardo_leche >= 0", name="ck_producto_resguardo_nonneg"),
     )
 
     id_producto: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -91,6 +93,10 @@ class Producto(Base):
     stock_actual: Mapped[float] = mapped_column(Numeric(14, 3, asdecimal=False), nullable=False, default=0.0)
     stock_minimo: Mapped[float] = mapped_column(Numeric(14, 3, asdecimal=False), nullable=False, default=0.0)
     unidad_medida: Mapped[str] = mapped_column(String(20), nullable=False)
+    precio_referencia: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=False, default=0.0)
+    lote: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    fecha_vencimiento: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    dias_resguardo_leche: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     activo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     bodega: Mapped["Bodega"] = relationship()
@@ -106,6 +112,8 @@ class Animal(Base):
     id_animal: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     diio: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     estado: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVO")
+    raza: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    lote_sector: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 
 class Proveedor(Base):
@@ -195,3 +203,45 @@ class RefreshToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Compra(Base):
+    __tablename__ = "compra"
+    __table_args__ = (
+        CheckConstraint("monto_total >= 0", name="ck_compra_monto_total_nonneg"),
+        Index("idx_compra_fecha", "creado_en"),
+    )
+
+    id_compra: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    id_usuario: Mapped[str] = mapped_column(ForeignKey("usuario.id_usuario"), nullable=False)
+    id_proveedor: Mapped[int | None] = mapped_column(ForeignKey("proveedor.id_proveedor"), nullable=True)
+    proveedor_nombre: Mapped[str] = mapped_column(String(160), nullable=False)
+    tipo_documento: Mapped[str] = mapped_column(String(30), nullable=False, default="GUIA_DESPACHO")
+    numero_folio: Mapped[str] = mapped_column(String(100), nullable=False)
+    monto_total: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=False, default=0.0)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    detalles: Mapped[list["CompraDetalle"]] = relationship(
+        back_populates="compra", cascade="all, delete-orphan"
+    )
+
+
+class CompraDetalle(Base):
+    __tablename__ = "compra_detalle"
+    __table_args__ = (
+        CheckConstraint("cantidad > 0", name="ck_compra_detalle_cantidad_pos"),
+        CheckConstraint("costo_unitario >= 0", name="ck_compra_detalle_costo_nonneg"),
+        CheckConstraint("subtotal >= 0", name="ck_compra_detalle_subtotal_nonneg"),
+        Index("idx_compra_detalle_compra", "id_compra"),
+    )
+
+    id_detalle: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    id_compra: Mapped[str] = mapped_column(ForeignKey("compra.id_compra"), nullable=False)
+    id_producto: Mapped[int] = mapped_column(ForeignKey("producto.id_producto"), nullable=False)
+    cantidad: Mapped[float] = mapped_column(Numeric(14, 3, asdecimal=False), nullable=False)
+    unidad_medida: Mapped[str] = mapped_column(String(20), nullable=False)
+    costo_unitario: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=False, default=0.0)
+    subtotal: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=False, default=0.0)
+
+    compra: Mapped["Compra"] = relationship(back_populates="detalles")
+    producto: Mapped["Producto"] = relationship()

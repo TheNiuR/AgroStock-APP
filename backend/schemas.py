@@ -54,6 +54,10 @@ class InsumoOut(BaseModel):
     requires_diio: bool
     bodega: str
     bajo_stock: bool
+    precio_referencia: float = 0.0
+    lote: Optional[str] = None
+    fecha_vencimiento: Optional[str] = None
+    dias_resguardo_leche: int = 0
 
 
 class ProductoCreate(BaseModel):
@@ -65,6 +69,10 @@ class ProductoCreate(BaseModel):
     stock_actual: float = Field(0.0, ge=0)
     stock_minimo: float = Field(0.0, ge=0)
     unidad_medida: str = Field(..., min_length=1, max_length=20)
+    precio_referencia: float = Field(0.0, ge=0)
+    lote: Optional[str] = Field(None, max_length=60)
+    fecha_vencimiento: Optional[str] = Field(None, max_length=20)
+    dias_resguardo_leche: int = Field(0, ge=0, le=365)
 
 
 class ProductoUpdate(BaseModel):
@@ -74,7 +82,28 @@ class ProductoUpdate(BaseModel):
     unidad_medida: Optional[str] = Field(None, min_length=1, max_length=20)
     id_bodega: Optional[int] = Field(None, ge=1)
     id_categoria: Optional[int] = Field(None, ge=1)
+    precio_referencia: Optional[float] = Field(None, ge=0)
+    lote: Optional[str] = Field(None, max_length=60)
+    fecha_vencimiento: Optional[str] = Field(None, max_length=20)
+    dias_resguardo_leche: Optional[int] = Field(None, ge=0, le=365)
     activo: Optional[bool] = None
+
+
+class CompraItemIn(BaseModel):
+    id_producto: int = Field(..., ge=1)
+    cantidad: float = Field(..., gt=0, le=1_000_000)
+    costo_unitario: float = Field(..., ge=0, le=100_000_000)
+    lote: Optional[str] = Field(None, max_length=60)
+    fecha_vencimiento: Optional[str] = Field(None, max_length=20)
+
+
+class CompraCreate(BaseModel):
+    id_transaccion_local: Optional[str] = Field(None, min_length=1, max_length=64)
+    proveedor_nombre: str = Field(..., min_length=2, max_length=160)
+    id_proveedor: Optional[int] = Field(None, ge=1)
+    tipo_documento: str = Field("GUIA_DESPACHO", min_length=2, max_length=30)
+    numero_folio: str = Field(..., min_length=1, max_length=100)
+    items: list[CompraItemIn] = Field(..., min_length=1, max_length=100)
 
 
 class MovimientoItemIn(BaseModel):

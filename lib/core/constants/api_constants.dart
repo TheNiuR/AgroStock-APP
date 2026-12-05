@@ -18,9 +18,12 @@ class ApiConstants {
   static const String syncBatch = '/api/v1/sync/batch';
   static const String syncStatus = '/api/v1/sync/status';
 
-  // Movimientos y Trazabilidad DIIO
+  // Movimientos, Compras y Trazabilidad DIIO
   static const String movimientos = '/api/v1/movimientos';
+  static const String compras = '/api/v1/compras';
+  static const String proveedores = '/api/v1/proveedores';
   static const String animales = '/api/v1/animales/';
+  static const String animalesList = '/api/v1/animales';
 
   // Administración y Réplica Cloud
   static const String adminUsuarios = '/api/v1/admin/usuarios';

@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.database import get_db
-from backend.models import Movimiento, Producto, RefreshToken, RegistroAuditoria, Rol, SyncOutbox, Usuario
+from backend.models import Compra, CompraDetalle, Movimiento, Producto, RefreshToken, RegistroAuditoria, Rol, SyncOutbox, Usuario
 from backend.mongo_outbox import get_mongo_collection
 from backend.config import get_settings
 from backend.schemas import ApprovalRequest, UsuarioCreate, UsuarioUpdate
@@ -319,6 +319,8 @@ async def limpiar_datos_transaccionales_endpoint(
         )
     await db.execute(delete(SyncOutbox))
     await db.execute(delete(Movimiento))
+    await db.execute(delete(CompraDetalle))
+    await db.execute(delete(Compra))
     await db.execute(delete(RegistroAuditoria))
     await db.execute(delete(RefreshToken))
 
