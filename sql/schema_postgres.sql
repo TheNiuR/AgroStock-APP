@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS usuario (
   nombre_completo VARCHAR(120) NOT NULL,
   pin_hash TEXT NOT NULL,
   activo BOOLEAN NOT NULL DEFAULT TRUE,
+  estado_aprobacion VARCHAR(20) NOT NULL DEFAULT 'APROBADO'
+    CHECK (estado_aprobacion IN ('PENDIENTE','APROBADO','RECHAZADO')),
   failed_attempts INTEGER NOT NULL DEFAULT 0,
   locked_until TIMESTAMPTZ,
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -42,6 +44,10 @@ CREATE TABLE IF NOT EXISTS producto (
   stock_actual NUMERIC(14,3) NOT NULL DEFAULT 0 CHECK (stock_actual >= 0),
   stock_minimo NUMERIC(14,3) NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0),
   unidad_medida VARCHAR(20) NOT NULL,
+  precio_referencia NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (precio_referencia >= 0),
+  lote VARCHAR(60),
+  fecha_vencimiento VARCHAR(20),
+  dias_resguardo_leche INTEGER NOT NULL DEFAULT 0 CHECK (dias_resguardo_leche >= 0),
   activo BOOLEAN NOT NULL DEFAULT TRUE
 );
 
@@ -49,7 +55,9 @@ CREATE TABLE IF NOT EXISTS animal (
   id_animal UUID PRIMARY KEY,
   diio VARCHAR(40) NOT NULL UNIQUE,
   estado VARCHAR(20) NOT NULL DEFAULT 'ACTIVO'
-    CHECK (estado IN ('ACTIVO','INACTIVO'))
+    CHECK (estado IN ('ACTIVO','INACTIVO')),
+  raza VARCHAR(80),
+  lote_sector VARCHAR(120)
 );
 
 CREATE TABLE IF NOT EXISTS proveedor (
@@ -66,15 +74,17 @@ CREATE TABLE IF NOT EXISTS movimiento (
   id_producto BIGINT NOT NULL REFERENCES producto(id_producto),
   id_animal UUID NULL REFERENCES animal(id_animal),
   id_proveedor BIGINT NULL REFERENCES proveedor(id_proveedor),
+  id_bodega_destino BIGINT NULL REFERENCES bodega(id_bodega),
   tipo_operacion VARCHAR(12) NOT NULL
-    CHECK (tipo_operacion IN ('INGRESO','EGRESO','AJUSTE')),
-  cantidad NUMERIC(14,3) NOT NULL CHECK (cantidad > 0),
+    CHECK (tipo_operacion IN ('INGRESO','EGRESO','AJUSTE','TRASPASO')),
+  cantidad NUMERIC(14,3) NOT NULL
+    CHECK ((cantidad > 0) OR (tipo_operacion = 'AJUSTE' AND cantidad >= 0)),
   requiere_diio BOOLEAN NOT NULL DEFAULT FALSE,
   documento_referencia VARCHAR(100),
   observacion TEXT,
   fecha_hora_cliente TIMESTAMPTZ,
   recibido_en TIMESTAMPTZ NOT NULL DEFAULT now(),
-  estado_sincronizacion VARCHAR(16) NOT NULL DEFAULT 'RECIBIDO'
+  estado_sincronizacion VARCHAR(16) NOT NULL DEFAULT 'PROCESADO'
     CHECK (estado_sincronizacion IN ('RECIBIDO','PROCESADO','RECHAZADO')),
   CONSTRAINT ck_movimiento_diio CHECK (NOT requiere_diio OR id_animal IS NOT NULL)
 );
@@ -111,7 +121,48 @@ CREATE TABLE IF NOT EXISTS refresh_token (
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS compra (
+  id_compra UUID PRIMARY KEY,
+  id_usuario UUID NOT NULL REFERENCES usuario(id_usuario),
+  id_proveedor BIGINT NULL REFERENCES proveedor(id_proveedor),
+  proveedor_nombre VARCHAR(160) NOT NULL,
+  tipo_documento VARCHAR(30) NOT NULL DEFAULT 'GUIA_DESPACHO',
+  numero_folio VARCHAR(100) NOT NULL,
+  monto_total NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (monto_total >= 0),
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS compra_detalle (
+  id_detalle UUID PRIMARY KEY,
+  id_compra UUID NOT NULL REFERENCES compra(id_compra) ON DELETE CASCADE,
+  id_producto BIGINT NOT NULL REFERENCES producto(id_producto),
+  cantidad NUMERIC(14,3) NOT NULL CHECK (cantidad > 0),
+  unidad_medida VARCHAR(20) NOT NULL,
+  costo_unitario NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (costo_unitario >= 0),
+  subtotal NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0)
+);
+
 CREATE INDEX IF NOT EXISTS idx_movimiento_fecha ON movimiento(recibido_en DESC);
 CREATE INDEX IF NOT EXISTS idx_movimiento_producto_fecha ON movimiento(id_producto, recibido_en DESC);
 CREATE INDEX IF NOT EXISTS idx_movimiento_usuario_fecha ON movimiento(id_usuario, recibido_en DESC);
 CREATE INDEX IF NOT EXISTS idx_outbox_estado_fecha ON sync_outbox(estado, creado_en);
+CREATE INDEX IF NOT EXISTS idx_compra_fecha ON compra(creado_en DESC);
+CREATE INDEX IF NOT EXISTS idx_compra_detalle_compra ON compra_detalle(id_compra);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version VARCHAR(60) PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ============================================================================
+-- Esquema preparado para v2.1 (Multi-bodega por producto)
+-- ============================================================================
+-- CREATE TABLE IF NOT EXISTS stock_bodega (
+--   id_producto BIGINT NOT NULL REFERENCES producto(id_producto) ON DELETE CASCADE,
+--   id_bodega BIGINT NOT NULL REFERENCES bodega(id_bodega) ON DELETE CASCADE,
+--   stock_actual NUMERIC(14,3) NOT NULL DEFAULT 0 CHECK (stock_actual >= 0),
+--   stock_minimo NUMERIC(14,3) NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0),
+--   actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+--   PRIMARY KEY (id_producto, id_bodega)
+-- );
+-- CREATE INDEX IF NOT EXISTS idx_stock_bodega_bodega ON stock_bodega(id_bodega);

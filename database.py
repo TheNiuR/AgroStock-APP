@@ -1,25 +1,9 @@
-import os
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy.orm import declarative_base
-from dotenv import load_dotenv
+"""Re-export de la capa de base de datos oficial (backend.database).
 
-# Obtiene la ruta absoluta de la carpeta donde está este archivo (BackApiApp)
-base_dir = os.path.dirname(os.path.abspath(__file__))
-# Construye la ruta exacta al archivo .env
-env_path = os.path.join(base_dir, '.env')
+Mantiene compatibilidad con imports históricos (`from database import ...`)
+sin crear engines propios, sin echo y sin requerir un archivo .env.
+"""
 
-# Carga el archivo .env usando la ruta exacta
-load_dotenv(dotenv_path=env_path)
+from backend.database import Base, get_db, get_engine, get_session_maker
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-# --- MANTÉN ESTE PRINT PARA VERIFICAR ---
-print(f"DEBUG: La URL de la base de datos es: {DATABASE_URL}")
-
-engine = create_async_engine(DATABASE_URL, echo=True)
-AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-Base = declarative_base()
-
-async def get_db():
-    async with AsyncSessionLocal() as session:
-        yield session
+__all__ = ["Base", "get_engine", "get_session_maker", "get_db"]

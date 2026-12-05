@@ -6,10 +6,12 @@ from sqlalchemy.orm import selectinload
 
 from backend.config import get_settings
 from backend.database import get_db
-from backend.models import RefreshToken, RegistroAuditoria, Usuario
+from backend.models import RefreshToken, RegistroAuditoria, Rol, Usuario
+from backend.rate_limit import rate_limit_dependency
 from backend.schemas import (
     LoginRequest,
     RefreshTokenRequest,
+    RegisterRequest,
     TokenResponse,
     VerifyPinRequest,
 )
@@ -17,6 +19,7 @@ from backend.security import (
     create_access_token,
     create_raw_refresh_token,
     get_current_user,
+    hash_pin,
     hash_token,
     normalize_rut,
     verify_pin,
@@ -35,7 +38,11 @@ MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_MINUTES = 5
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_dependency(20, 60, "auth_login"))],
+)
 async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     try:
         ident = normalize_rut(req.get_identificador())
@@ -49,6 +56,14 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     )
     res = await db.execute(stmt)
     user = res.scalar_one_or_none()
+
+    if user and user.estado_aprobacion != "APROBADO":
+        detalle = (
+            "Su solicitud de registro está pendiente de aprobación por un administrador."
+            if user.estado_aprobacion == "PENDIENTE"
+            else "Su solicitud de registro fue rechazada. Contacte al administrador."
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detalle)
 
     if not user or not user.activo:
         raise HTTPException(
@@ -137,6 +152,62 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     )
 
 
+@router.post(
+    "/register-request",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_dependency(10, 300, "auth_register"))],
+)
+async def register_request(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    """Solicitud pública de registro: queda PENDIENTE e inactiva hasta aprobación."""
+    ident = normalize_rut(req.identificador)
+    dup = await db.execute(select(Usuario).where(Usuario.identificador == ident))
+    if dup.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ya existe un usuario con ese identificador.",
+        )
+    rol = (
+        await db.execute(select(Rol).where(Rol.nombre_rol == req.nombre_rol))
+    ).scalar_one_or_none()
+    if not rol:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rol inválido.")
+
+    nuevo = Usuario(
+        id_rol=rol.id_rol,
+        identificador=ident,
+        nombre_completo=req.nombre_completo.strip(),
+        pin_hash=hash_pin(req.pin),
+        activo=False,
+        estado_aprobacion="PENDIENTE",
+    )
+    db.add(nuevo)
+    await db.flush()
+    audit = RegistroAuditoria(
+        id_usuario=nuevo.id_usuario,
+        accion="SOLICITUD_REGISTRO",
+        entidad="usuario",
+        id_entidad=nuevo.id_usuario,
+        detalle={"rol_solicitado": req.nombre_rol},
+    )
+    db.add(audit)
+    await db.commit()
+
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(nuevo),
+                auditoria_payload=serialize_auditoria(audit),
+                rol_nombre=req.nombre_rol,
+            )
+        )
+    return {
+        "id_usuario": nuevo.id_usuario,
+        "identificador": nuevo.identificador,
+        "estado_aprobacion": nuevo.estado_aprobacion,
+        "mensaje": "Solicitud registrada. Un administrador debe aprobarla.",
+    }
+
+
 @router.post("/verify-pin")
 async def verify_user_pin(
     req: VerifyPinRequest,
@@ -150,7 +221,11 @@ async def verify_user_pin(
     return {"valid": True, "id_usuario": user.id_usuario}
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post(
+    "/refresh",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_dependency(30, 60, "auth_refresh"))],
+)
 async def refresh_access_token(
     req: RefreshTokenRequest,
     db: AsyncSession = Depends(get_db),

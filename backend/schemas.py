@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -54,6 +54,10 @@ class InsumoOut(BaseModel):
     requires_diio: bool
     bodega: str
     bajo_stock: bool
+    precio_referencia: float = 0.0
+    lote: Optional[str] = None
+    fecha_vencimiento: Optional[str] = None
+    dias_resguardo_leche: int = 0
 
 
 class ProductoCreate(BaseModel):
@@ -65,6 +69,10 @@ class ProductoCreate(BaseModel):
     stock_actual: float = Field(0.0, ge=0)
     stock_minimo: float = Field(0.0, ge=0)
     unidad_medida: str = Field(..., min_length=1, max_length=20)
+    precio_referencia: float = Field(0.0, ge=0)
+    lote: Optional[str] = Field(None, max_length=60)
+    fecha_vencimiento: Optional[str] = Field(None, max_length=20)
+    dias_resguardo_leche: int = Field(0, ge=0, le=365)
 
 
 class ProductoUpdate(BaseModel):
@@ -72,7 +80,30 @@ class ProductoUpdate(BaseModel):
     detalle_tecnico: Optional[str] = Field(None, max_length=500)
     stock_minimo: Optional[float] = Field(None, ge=0)
     unidad_medida: Optional[str] = Field(None, min_length=1, max_length=20)
+    id_bodega: Optional[int] = Field(None, ge=1)
+    id_categoria: Optional[int] = Field(None, ge=1)
+    precio_referencia: Optional[float] = Field(None, ge=0)
+    lote: Optional[str] = Field(None, max_length=60)
+    fecha_vencimiento: Optional[str] = Field(None, max_length=20)
+    dias_resguardo_leche: Optional[int] = Field(None, ge=0, le=365)
     activo: Optional[bool] = None
+
+
+class CompraItemIn(BaseModel):
+    id_producto: int = Field(..., ge=1)
+    cantidad: float = Field(..., gt=0, le=1_000_000)
+    costo_unitario: float = Field(..., ge=0, le=100_000_000)
+    lote: Optional[str] = Field(None, max_length=60)
+    fecha_vencimiento: Optional[str] = Field(None, max_length=20)
+
+
+class CompraCreate(BaseModel):
+    id_transaccion_local: Optional[str] = Field(None, min_length=1, max_length=64)
+    proveedor_nombre: str = Field(..., min_length=2, max_length=160)
+    id_proveedor: Optional[int] = Field(None, ge=1)
+    tipo_documento: str = Field("GUIA_DESPACHO", min_length=2, max_length=30)
+    numero_folio: str = Field(..., min_length=1, max_length=100)
+    items: list[CompraItemIn] = Field(..., min_length=1, max_length=100)
 
 
 class MovimientoItemIn(BaseModel):
@@ -80,16 +111,28 @@ class MovimientoItemIn(BaseModel):
     client_transaction_id: Optional[str] = Field(None, min_length=8, max_length=64)
     id_producto: Optional[int] = Field(None, ge=1)
     insumo_id: Optional[str] = Field(None, min_length=1, max_length=32)
-    tipo_operacion: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
-    tipo_movimiento: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "RETIRO"]] = None
-    cantidad: float = Field(..., gt=0, le=1_000_000)
+    insumo_codigo: Optional[str] = Field(None, max_length=60)
+    tipo_operacion: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "TRASPASO", "RETIRO"]] = None
+    tipo_movimiento: Optional[Literal["INGRESO", "EGRESO", "AJUSTE", "TRASPASO", "RETIRO"]] = None
+    cantidad: float = Field(..., ge=0, le=1_000_000)
     diio: Optional[str] = Field(None, max_length=40)
     id_animal: Optional[str] = Field(None, max_length=36)
     id_proveedor: Optional[int] = Field(None, ge=1)
+    id_bodega_destino: Optional[int] = Field(None, ge=1)
+    bodega_destino: Optional[str] = Field(None, max_length=100)
     documento_referencia: Optional[str] = Field(None, max_length=100)
     observacion: Optional[str] = Field(None, max_length=500)
     fecha_hora_cliente: Optional[datetime] = None
     fecha_movimiento: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _validar_cantidad_segun_tipo(self):
+        raw = self.tipo_operacion or self.tipo_movimiento
+        if raw is not None:
+            tipo = "EGRESO" if raw == "RETIRO" else raw
+            if tipo != "AJUSTE" and self.cantidad <= 0:
+                raise ValueError("La cantidad debe ser mayor que 0.")
+        return self
 
     def resolve_tx_id(self) -> str:
         tx = self.id_transaccion_local or self.client_transaction_id
@@ -135,3 +178,14 @@ class UsuarioUpdate(BaseModel):
     ] = None
     activo: Optional[bool] = None
     pin: Optional[str] = Field(None, pattern=r"^\d{6}$")
+
+
+class RegisterRequest(BaseModel):
+    identificador: str = Field(..., min_length=3, max_length=30)
+    nombre_completo: str = Field(..., min_length=2, max_length=120)
+    pin: str = Field(..., pattern=r"^\d{6}$")
+    nombre_rol: Literal["OPERARIO", "OPERARIO_SANITARIO", "ASISTENTE_BODEGA"]
+
+
+class ApprovalRequest(BaseModel):
+    aprobar: bool

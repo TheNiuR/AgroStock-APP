@@ -1,4 +1,3 @@
-import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
@@ -10,11 +9,13 @@ plugins {
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    keystorePropertiesFile.inputStream().use { stream ->
+        keystoreProperties.load(stream)
+    }
 }
 
 android {
-    namespace = "com.example.agrostock_app"
+    namespace = "cl.moncopulli.agrostock"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -49,11 +50,21 @@ android {
     buildTypes {
         release {
             val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
+            val isSigningConfigured = releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()
+            signingConfig = if (isSigningConfigured) {
                 releaseSigning
             } else {
                 logger.warn("key.properties not found or incomplete. Falling back to debug signing for release build.")
                 signingConfigs.getByName("debug")
+            }
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.name.contains("Release", ignoreCase = true) } && System.getenv("CI") != null) {
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile == null || !releaseSigning.storeFile!!.exists()) {
+                throw GradleException("Release keystore configuration is required in CI environments for release builds.")
             }
         }
     }

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import get_settings
 from backend.database import get_db, get_session_maker
 from backend.models import Movimiento, SyncOutbox, Usuario
+from backend.supabase_mirror import get_supabase_mirror_stats
 from backend.mongo_outbox import process_outbox_pending
 from backend.schemas import BatchSyncRequest, MovimientoItemIn
 from backend.security import Permission, get_current_user, has_permission, require_permission
@@ -40,12 +41,22 @@ async def sincronizar_lote(
     user: Usuario = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Extraer valores escalares ANTES de cualquier rollback (evita MissingGreenlet en SQLAlchemy Async)
+    actor_id = user.id_usuario
+    actor_role = user.rol.nombre_rol
+
     procesados = []
     rechazados = []
 
     for tx in batch.transacciones:
         try:
-            res = await procesar_movimiento_transaccional(db, user, tx)
+            res = await procesar_movimiento_transaccional(
+                db,
+                user,
+                tx,
+                actor_id=actor_id,
+                actor_role=actor_role,
+            )
             procesados.append(res)
         except HTTPException as he:
             await db.rollback()
@@ -63,6 +74,15 @@ async def sincronizar_lote(
                     "client_transaction_id": tx.id_transaccion_local or tx.client_transaction_id,
                     "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
                     "detail": str(ve),
+                }
+            )
+        except Exception as exc:
+            await db.rollback()
+            rechazados.append(
+                {
+                    "client_transaction_id": tx.id_transaccion_local or tx.client_transaction_id,
+                    "status_code": status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    "detail": f"Error interno al procesar transacción ({type(exc).__name__}).",
                 }
             )
 
@@ -91,7 +111,11 @@ async def estado_sincronizacion(
             select(func.count()).select_from(SyncOutbox).where(SyncOutbox.estado == "ENVIADO")
         )
     ).scalar() or 0
-    return {"outbox_pendientes": pendientes, "outbox_enviados": enviados}
+    return {
+        "outbox_pendientes": pendientes,
+        "outbox_enviados": enviados,
+        "supabase_mirror": get_supabase_mirror_stats(),
+    }
 
 
 @router.post("/api/v1/sync/outbox/process")
@@ -145,6 +169,7 @@ async def listar_movimientos(
             "id_producto": m.id_producto,
             "id_animal": m.id_animal,
             "tipo_operacion": m.tipo_operacion,
+            "id_bodega_destino": m.id_bodega_destino,
             "cantidad": m.cantidad,
             "requiere_diio": m.requiere_diio,
             "documento_referencia": m.documento_referencia,

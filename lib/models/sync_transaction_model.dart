@@ -5,7 +5,7 @@ class SyncTransactionModel {
   final String insumoId;
   final String insumoCodigo;
   final String insumoNombre;
-  final String tipoMovimiento; // "EGRESO", "INGRESO" o "RETIRO"
+  final String tipoMovimiento; // "EGRESO", "INGRESO", "TRASPASO" o "RETIRO"
   final double cantidad;
   final String unidadMedida;
   final String observacion;
@@ -16,6 +16,11 @@ class SyncTransactionModel {
   String syncStatus; // "PENDIENTE", "SINCRONIZADO", "ERROR"
   String? serverId;
   String? errorMensaje;
+  final int intentos;
+  final double? stockResultante;
+  final String? centroCosto; // Ej. Sala de Ordeña, Ternerera, Potreros
+  final String? lote; // Lote FEFO asociado al movimiento
+  final String? bodegaDestino; // Solo para TRASPASO
 
   SyncTransactionModel({
     String? clientUuid,
@@ -33,8 +38,22 @@ class SyncTransactionModel {
     this.syncStatus = 'PENDIENTE',
     this.serverId,
     this.errorMensaje,
+    this.intentos = 0,
+    this.stockResultante,
+    this.centroCosto,
+    this.lote,
+    this.bodegaDestino,
   })  : clientUuid = clientUuid ?? const Uuid().v4(),
         fechaLocal = fechaLocal ?? DateTime.now().toIso8601String();
+
+  bool get isIngreso => tipoMovimiento.toUpperCase() == 'INGRESO';
+  bool get isTraspaso => tipoMovimiento.toUpperCase() == 'TRASPASO';
+  bool get isSalida => !isIngreso && !isTraspaso;
+
+  String get shortUuid {
+    if (clientUuid.length <= 10) return clientUuid;
+    return '${clientUuid.substring(0, 4)}…${clientUuid.substring(clientUuid.length - 4)}';
+  }
 
   Map<String, dynamic> toMap() {
     return {
@@ -53,13 +72,19 @@ class SyncTransactionModel {
       'sync_status': syncStatus,
       'server_id': serverId,
       'error_mensaje': errorMensaje,
+      'intentos': intentos,
+      'stock_resultante': stockResultante,
+      'centro_costo': centroCosto,
+      'lote': lote,
+      'bodega_destino': bodegaDestino,
     };
   }
 
   factory SyncTransactionModel.fromMap(Map<String, dynamic> map) {
+    final rawStockRes = map['stock_resultante'];
     return SyncTransactionModel(
       clientUuid: map['client_uuid'],
-      insumoId: map['insumo_id'],
+      insumoId: map['insumo_id']?.toString() ?? '',
       insumoCodigo: map['insumo_codigo'] ?? '',
       insumoNombre: map['insumo_nombre'] ?? '',
       tipoMovimiento: map['tipo_movimiento'] ?? 'RETIRO',
@@ -73,20 +98,45 @@ class SyncTransactionModel {
       syncStatus: map['sync_status'] ?? 'PENDIENTE',
       serverId: map['server_id'],
       errorMensaje: map['error_mensaje'],
+      intentos: (map['intentos'] ?? 0) is int
+          ? (map['intentos'] ?? 0) as int
+          : int.tryParse(map['intentos'].toString()) ?? 0,
+      stockResultante: rawStockRes == null ? null : (rawStockRes as num).toDouble(),
+      centroCosto: map['centro_costo']?.toString(),
+      lote: map['lote']?.toString(),
+      bodegaDestino: map['bodega_destino']?.toString(),
     );
   }
 
-  // Payload listo para enviar al endpoint batch de FastAPI
+  // Payload listo para enviar al endpoint batch de FastAPI (con fallback SKU y DIIO canónico CL-XXXXXXXXX)
   Map<String, dynamic> toApiPayload() {
+    String composedObs = observacion;
+    if (centroCosto != null && centroCosto!.trim().isNotEmpty) {
+      if (composedObs.trim().isEmpty) {
+        composedObs = centroCosto!.trim();
+      } else if (!composedObs.toLowerCase().contains(centroCosto!.trim().toLowerCase())) {
+        composedObs = '${centroCosto!.trim()} · $composedObs';
+      }
+    }
+
+    String? canonicalDiio;
+    if (diio != null && diio!.trim().isNotEmpty) {
+      final digits = diio!.replaceAll(RegExp(r'[^0-9]'), '');
+      canonicalDiio = digits.length == 9 ? 'CL-$digits' : diio!.trim().toUpperCase();
+    }
+
     return {
       'client_transaction_id': clientUuid,
       'insumo_id': insumoId,
+      'insumo_codigo': insumoCodigo,
       'tipo_movimiento': tipoMovimiento,
       'cantidad': cantidad,
-      'observacion': observacion,
-      'diio': diio,
+      'observacion': composedObs,
+      'diio': canonicalDiio,
       'documento_referencia': documentoReferencia,
       'fecha_movimiento': fechaLocal,
+      if (bodegaDestino != null && bodegaDestino!.trim().isNotEmpty)
+        'bodega_destino': bodegaDestino,
     };
   }
 }

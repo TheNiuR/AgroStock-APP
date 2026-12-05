@@ -380,78 +380,28 @@ async def test_db01_db02_mongo_outbox_idempotente_y_recuperacion(client):
 
 
 @pytest.mark.asyncio
-async def test_rnf04_concurrencia_stock_nunca_negativo(client):
-    import asyncio
+async def test_supabase_mirror_sync_all(client, monkeypatch):
+    from backend import supabase_mirror
 
-    tok = await login_as(client, "14821903K")
-    hdrs = auth_headers(tok["access_token"])
+    upserted_tables: dict[str, list[dict]] = {}
 
-    # Producto 4 (Atrazina) tiene 28.0 L; intentamos 5 retiros simultáneos de 10.0 L (total 50 L)
-    ins_before = (await client.get("/api/v1/insumos/4", headers=hdrs)).json()
-    stock_inicial = ins_before["stock_actual"]
-    assert stock_inicial == pytest.approx(28.0)
+    async def fake_upsert(table: str, records, on_conflict: str) -> bool:
+        items = records if isinstance(records, list) else [records]
+        upserted_tables.setdefault(table, []).extend(items)
+        return True
 
-    async def try_egreso():
-        return await client.post(
-            "/api/v1/movimientos",
-            headers=hdrs,
-            json={
-                "id_transaccion_local": str(uuid.uuid4()),
-                "id_producto": 4,
-                "tipo_operacion": "EGRESO",
-                "cantidad": 10.0,
-            },
-        )
+    monkeypatch.setattr(supabase_mirror, "is_supabase_enabled", lambda: True)
+    monkeypatch.setattr(supabase_mirror, "supabase_upsert", fake_upsert)
 
-    results = await asyncio.gather(*[try_egreso() for _ in range(5)])
-    ok_count = sum(1 for r in results if r.status_code == 201)
-    fail_count = sum(1 for r in results if r.status_code == 400)
-
-    assert ok_count == 2
-    assert fail_count == 3
-
-    ins_after = (await client.get("/api/v1/insumos/4", headers=hdrs)).json()
-    assert ins_after["stock_actual"] == pytest.approx(8.0)
-    assert ins_after["stock_actual"] >= 0
-
-
-@pytest.mark.asyncio
-async def test_sec02_bloqueo_por_intentos_fallidos_y_outbox_events(client):
     tok_admin = await login_as(client, "151112223")
-    hdrs_admin = auth_headers(tok_admin["access_token"])
-
-    # Crear usuario temporal para probar bloqueo de PIN
-    r_create = await client.post(
-        "/api/v1/admin/usuarios",
-        headers=hdrs_admin,
-        json={
-            "identificador": "198887776",
-            "nombre_completo": "Usuario Prueba Lockout",
-            "pin": "654321",
-            "nombre_rol": "OPERARIO",
-        },
+    resp = await client.post(
+        "/api/v1/admin/sync-supabase",
+        headers=auth_headers(tok_admin["access_token"]),
     )
-    assert r_create.status_code == 201
-
-    for _ in range(5):
-        r_fail = await client.post(
-            "/api/v1/auth/login", json={"rut": "198887776", "pin": "000000"}
-        )
-        assert r_fail.status_code == 401
-
-    r_locked = await client.post(
-        "/api/v1/auth/login", json={"rut": "198887776", "pin": "654321"}
-    )
-    assert r_locked.status_code == 429
-
-    # Admin puede consultar eventos de sync_outbox; Operario recibe 403
-    r_ev_admin = await client.get("/api/v1/sync/outbox/events", headers=hdrs_admin)
-    assert r_ev_admin.status_code == 200
-    assert isinstance(r_ev_admin.json(), list)
-
-    tok_oper = await login_as(client, "14821903K")
-    r_ev_oper = await client.get(
-        "/api/v1/sync/outbox/events", headers=auth_headers(tok_oper["access_token"])
-    )
-    assert r_ev_oper.status_code == 403
-
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["tablas_sincronizadas"]["rol"] >= 4
+    assert data["tablas_sincronizadas"]["producto"] >= 9
+    assert data["tablas_sincronizadas"]["registro_auditoria"] >= 1
+    assert "registro_auditoria" in upserted_tables

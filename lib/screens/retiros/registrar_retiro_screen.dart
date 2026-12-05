@@ -1,15 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/database/database_helper.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/agro_header.dart';
+import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
 import '../../models/sync_transaction_model.dart';
 import '../../services/auth_service.dart';
+import 'identificar_animal_screen.dart';
 import 'retiro_success_screen.dart';
 
 class RegistrarRetiroScreen extends StatefulWidget {
   final InsumoModel? preselectedInsumo;
+  final String? preselectedDiio;
 
-  const RegistrarRetiroScreen({super.key, this.preselectedInsumo});
+  const RegistrarRetiroScreen({
+    super.key,
+    this.preselectedInsumo,
+    this.preselectedDiio,
+  });
 
   @override
   State<RegistrarRetiroScreen> createState() => _RegistrarRetiroScreenState();
@@ -18,19 +28,11 @@ class RegistrarRetiroScreen extends StatefulWidget {
 class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
   List<InsumoModel> _insumos = [];
   InsumoModel? _selectedInsumo;
-  String _tipoOperacion = 'EGRESO';
-  final TextEditingController _cantidadController = TextEditingController();
+  double _cantidad = 1.0;
+  String _selectedCentroCosto = 'Sala de Ordeña';
+  final TextEditingController _cantidadController = TextEditingController(text: '1');
   final TextEditingController _observacionController = TextEditingController();
-  final TextEditingController _diioController = TextEditingController();
-  final TextEditingController _documentoController = TextEditingController();
-
   bool _isLoading = false;
-  bool _isQuantityExceeded = false;
-
-  bool get _canIngreso {
-    final rol = AuthService.instance.currentUser?.rol.toUpperCase() ?? '';
-    return rol == 'ADMINISTRADOR' || rol == 'ASISTENTE_BODEGA';
-  }
 
   bool get _canDiio {
     final rol = AuthService.instance.currentUser?.rol.toUpperCase() ?? '';
@@ -41,15 +43,12 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
   void initState() {
     super.initState();
     _loadInsumos();
-    _cantidadController.addListener(_validateQuantity);
   }
 
   @override
   void dispose() {
     _cantidadController.dispose();
     _observacionController.dispose();
-    _diioController.dispose();
-    _documentoController.dispose();
     super.dispose();
   }
 
@@ -63,517 +62,355 @@ class _RegistrarRetiroScreenState extends State<RegistrarRetiroScreen> {
             (i) => i.id == widget.preselectedInsumo!.id,
             orElse: () => widget.preselectedInsumo!,
           );
+        } else if (widget.preselectedDiio != null) {
+          final sanitarios = _insumos.where((i) => i.requiresDiio);
+          _selectedInsumo = sanitarios.isNotEmpty ? sanitarios.first : (_insumos.isNotEmpty ? _insumos.first : null);
         } else if (_insumos.isNotEmpty) {
           _selectedInsumo = _insumos.first;
         }
-        _validateQuantity();
       });
     }
   }
 
-  void _validateQuantity() {
-    if (_selectedInsumo == null) return;
-    final entered = double.tryParse(_cantidadController.text) ?? 0;
+  void _setCantidad(double val) {
+    final clamped = val.clamp(1.0, 999999.0);
+    HapticFeedback.selectionClick();
     setState(() {
-      _isQuantityExceeded = _tipoOperacion == 'EGRESO' && entered > _selectedInsumo!.stockActual;
+      _cantidad = clamped;
+      _cantidadController.text = formatStockNumber(clamped);
     });
   }
 
-  Future<void> _confirmarRetiro() async {
+  Future<void> _continuarOConfirmar() async {
     if (_selectedInsumo == null) return;
-    final cantidad = double.tryParse(_cantidadController.text) ?? 0;
 
-    if (cantidad <= 0) {
+    if (_cantidad <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Ingresa una cantidad mayor a 0')),
       );
       return;
     }
 
-    if (_tipoOperacion == 'EGRESO' && _isQuantityExceeded) {
+    if (_cantidad > _selectedInsumo!.stockActual) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Regla crítica: No es posible retirar más stock del disponible.'),
-          backgroundColor: AppColors.error,
+          content: Text('No es posible retirar más stock del disponible.'),
+          backgroundColor: AppColors.errorBar,
         ),
       );
       return;
     }
 
-    if (_tipoOperacion == 'INGRESO' && _documentoController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('El ingreso requiere número de guía o documento de referencia.'),
-          backgroundColor: AppColors.warning,
-        ),
-      );
-      return;
-    }
-
-    if (_tipoOperacion == 'EGRESO' && _selectedInsumo!.requiresDiio) {
+    if (_selectedInsumo!.requiresDiio) {
       if (!_canDiio) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Tu perfil no está autorizado para retirar insumos con trazabilidad DIIO.'),
-            backgroundColor: AppColors.error,
+            content: Text('Solo roles Sanitario y Administrador pueden retirar fármacos con DIIO.'),
+            backgroundColor: AppColors.errorBar,
           ),
         );
         return;
       }
-      if (_diioController.text.trim().isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Control Sanitario SAG: El número de arete DIIO es obligatorio.'),
-            backgroundColor: AppColors.warning,
+
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => IdentificarAnimalScreen(
+            insumo: _selectedInsumo!,
+            cantidad: _cantidad,
+            observacion: _observacionController.text.trim(),
+            centroCosto: _selectedCentroCosto,
+            initialDiio: widget.preselectedDiio,
           ),
-        );
-        return;
-      }
-    }
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    final user = AuthService.instance.currentUser;
-    final rut = user?.rut ?? 'OPERARIO-OFFLINE';
-
-    // 1. Actualización atómica local en SQLite
-    final stockOk = _tipoOperacion == 'INGRESO'
-        ? await DatabaseHelper.instance.sumarStockLocal(_selectedInsumo!.id, cantidad)
-        : await DatabaseHelper.instance.descontarStockLocal(_selectedInsumo!.id, cantidad);
-
-    if (!stockOk) {
-      setState(() {
-        _isLoading = false;
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Error al actualizar inventario local. Stock insuficiente.'),
-          backgroundColor: AppColors.error,
         ),
       );
       return;
     }
 
-    // 2. Registro de la transacción con UUID para sincronización idempotente
+    setState(() => _isLoading = true);
+
+    final user = AuthService.instance.currentUser;
+    final rut = user?.rut ?? '14.821.903-K';
+    final stockRestante = _selectedInsumo!.stockActual - _cantidad;
+
+    final stockOk = await DatabaseHelper.instance.descontarStockLocal(_selectedInsumo!.id, _cantidad);
+    if (!stockOk) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Stock insuficiente.'), backgroundColor: AppColors.errorBar),
+        );
+      }
+      return;
+    }
+
     final transaccion = SyncTransactionModel(
       insumoId: _selectedInsumo!.id,
       insumoCodigo: _selectedInsumo!.codigo,
       insumoNombre: _selectedInsumo!.nombre,
-      tipoMovimiento: _tipoOperacion,
-      cantidad: cantidad,
+      tipoMovimiento: 'EGRESO',
+      cantidad: _cantidad,
       unidadMedida: _selectedInsumo!.unidadMedida,
-      observacion: _observacionController.text.trim(),
-      diio: (_tipoOperacion == 'EGRESO' && _selectedInsumo!.requiresDiio)
-          ? _diioController.text.trim().toUpperCase()
-          : null,
-      documentoReferencia: _tipoOperacion == 'INGRESO' ? _documentoController.text.trim() : null,
+      observacion: _observacionController.text.trim().isEmpty
+          ? _selectedCentroCosto
+          : _observacionController.text.trim(),
+      centroCosto: _selectedCentroCosto,
+      lote: _selectedInsumo!.lote,
+      diio: null,
       rutUsuario: rut,
       syncStatus: 'PENDIENTE',
+      stockResultante: stockRestante,
     );
 
     await DatabaseHelper.instance.encolarTransaccion(transaccion);
+    HapticFeedback.heavyImpact();
 
     if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-    });
+    setState(() => _isLoading = false);
 
-    // 3. Navegar a pantalla de éxito
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => RetiroSuccessScreen(transaccion: transaccion),
+        builder: (_) => RetiroSuccessScreen(
+          transaccion: transaccion,
+          stockRestante: stockRestante,
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final insumo = _selectedInsumo;
+    final exigeDiio = insumo?.requiresDiio ?? false;
+    final stockDisp = insumo?.stockActual ?? 0.0;
+    final stockDespues = stockDisp - _cantidad;
+    final isExceeded = _cantidad > stockDisp;
+    final unidad = insumo?.unidadMedida ?? 'unidades';
+
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.background,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppColors.dark),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: const Text(
-          'Registrar retiro de insumos',
-          style: TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-            color: AppColors.dark,
-          ),
-        ),
-      ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Tarjeta Resumen del Producto
-              if (_selectedInsumo != null)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5E8),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.eco, size: 34, color: AppColors.primary),
+        child: Column(
+          children: [
+            AgroHeader(
+              title: 'Registrar salida',
+              subtitle: exigeDiio ? 'Paso 1 de 2 · Exige DIIO' : 'Consumo de bodega',
+              onBack: () => Navigator.of(context).pop(),
+            ),
+
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_insumos.length > 1) ...[
+                      const Text('Producto', style: AppTheme.sectionLabelStyle),
+                      const SizedBox(height: 6),
+                      DropdownButtonFormField<InsumoModel>(
+                        value: _selectedInsumo,
+                        isExpanded: true,
+                        items: _insumos.map((i) {
+                          return DropdownMenuItem(
+                            value: i,
+                            child: Text(
+                              '${i.nombre} (${formatStockNumber(i.stockActual)} ${i.unidadMedida})',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _selectedInsumo = val);
+                        },
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 12),
+                    ],
+
+                    if (insumo != null)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.card,
+                          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              _selectedInsumo!.nombre,
+                            AgroCategoryIcon(categoria: insumo.categoria, size: 44),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(insumo.nombre, style: AppTheme.itemTitleStyle),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${insumo.codigo} · ${insumo.bodega.replaceAll("Bodega ", "")}${insumo.lote != null ? " · Lote ${insumo.lote}" : ""}',
+                                    style: AppTheme.metadataStyle,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Disponible: ${formatStockNumber(stockDisp)} $unidad',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primary,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (exigeDiio)
+                              const AgroStatusBadge(label: 'DIIO', tone: AgroBadgeTone.info),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 14),
+
+                    const Text('Cantidad', style: AppTheme.sectionLabelStyle),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 60,
+                          height: 60,
+                          child: OutlinedButton(
+                            onPressed: () => _setCantidad(_cantidad - 1),
+                            style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                            child: const Icon(Icons.remove_rounded, size: 26),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 60,
+                            child: TextField(
+                              controller: _cantidadController,
+                              textAlign: TextAlign.center,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               style: const TextStyle(
-                                fontSize: 17,
+                                fontSize: 28,
                                 fontWeight: FontWeight.w800,
                                 color: AppColors.textPrimary,
+                                fontFeatures: [FontFeature.tabularFigures()],
                               ),
+                              onChanged: (v) {
+                                final p = double.tryParse(v.replaceAll(',', '.'));
+                                if (p != null && p >= 0) setState(() => _cantidad = p);
+                              },
                             ),
-                            Text(
-                              _selectedInsumo!.categoria,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 60,
+                          height: 60,
+                          child: OutlinedButton(
+                            onPressed: () => _setCantidad(_cantidad + 1),
+                            style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                            child: const Icon(Icons.add_rounded, size: 26),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    Row(
+                      children: [1, 5, 10, 25].map((inc) {
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: OutlinedButton(
+                              onPressed: () => _setCantidad(_cantidad + inc),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 42),
+                                padding: EdgeInsets.zero,
+                                side: const BorderSide(color: AppColors.inputBorder),
+                                foregroundColor: AppColors.textPrimary,
                               ),
+                              child: Text('+$inc', style: const TextStyle(fontWeight: FontWeight.w700)),
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Disponibilidad: ${_selectedInsumo!.stockActual} ${_selectedInsumo!.unidadMedida}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: isExceeded ? AppColors.errorLight : AppColors.oliveLight,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isExceeded ? AppColors.errorBorder : AppColors.successBorder,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 18),
-
-              // Selector de tipo de operación (solo visible para roles con permiso de ingreso)
-              if (_canIngreso) ...[
-                const Text(
-                  'Tipo de operación',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Text('Retiro (Egreso)'),
-                        selected: _tipoOperacion == 'EGRESO',
-                        onSelected: (_) {
-                          setState(() {
-                            _tipoOperacion = 'EGRESO';
-                            _validateQuantity();
-                          });
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Text('Ingreso (Guía)'),
-                        selected: _tipoOperacion == 'INGRESO',
-                        onSelected: (_) {
-                          setState(() {
-                            _tipoOperacion = 'INGRESO';
-                            _validateQuantity();
-                          });
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              // Campo de Cantidad y Unidad
-              const Text(
-                'Cantidad',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-              ),
-              const SizedBox(height: 6),
-              Container(
-                height: 54,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: _isQuantityExceeded ? AppColors.warning : AppColors.border,
-                    width: _isQuantityExceeded ? 1.5 : 1.0,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _cantidadController,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      _selectedInsumo?.unidadMedida ?? 'kg',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Alerta Visual: Cantidad supera la disponibilidad
-              if (_isQuantityExceeded) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF3E0),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFFFB74D)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.warning_amber_rounded, color: Color(0xFFE65100), size: 22),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'La cantidad supera la disponibilidad',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFFBF360C),
-                              ),
-                            ),
-                            Text(
-                              'Solo hay ${_selectedInsumo?.stockActual} ${_selectedInsumo?.unidadMedida} disponibles.',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFFE65100),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-
-              // Campo Arete DIIO (si el producto lo requiere y es EGRESO)
-              if (_tipoOperacion == 'EGRESO' && (_selectedInsumo?.requiresDiio ?? false)) ...[
-                const SizedBox(height: 16),
-                const Text(
-                  'Número Arete DIIO (SAG)',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  height: 54,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: TextField(
-                    controller: _diioController,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                    decoration: const InputDecoration(
-                      hintText: 'Ej: CL-123456789',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                    ),
-                  ),
-                ),
-              ],
-
-              // Campo Guía / Documento de Referencia (para INGRESO)
-              if (_tipoOperacion == 'INGRESO') ...[
-                const SizedBox(height: 16),
-                const Text(
-                  'Guía de Despacho / Documento',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  height: 54,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: TextField(
-                    controller: _documentoController,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                    decoration: const InputDecoration(
-                      hintText: 'Ej: GD-2026-001',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                    ),
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 16),
-              // Observación (opcional)
-              const Text(
-                'Observación (opcional)',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-              ),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: TextField(
-                  controller: _observacionController,
-                  maxLines: 3,
-                  style: const TextStyle(fontSize: 14),
-                  decoration: const InputDecoration(
-                    hintText: 'Detalle de aplicación en potrero o lote',
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // Banner Offline
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFCBD5E1)),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.cloud_off_outlined, color: Color(0xFF64748B), size: 24),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            'Sin conexión a internet',
+                            isExceeded ? 'Supera el stock disponible' : 'Stock resultante',
                             style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF334155),
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: isExceeded ? AppColors.error : AppColors.success,
                             ),
                           ),
                           Text(
-                            'El retiro se guardará en el dispositivo y quedará pendiente de sincronización.',
+                            '${formatStockNumber(stockDespues)} $unidad',
                             style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF64748B),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: isExceeded ? AppColors.error : AppColors.primary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
                         ],
                       ),
                     ),
+                    const SizedBox(height: 14),
+
+                    const Text('Destino / Centro de costo', style: AppTheme.sectionLabelStyle),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: kCentrosDeCostoLecheria.map((cc) {
+                        return AgroFilterChipPill(
+                          label: cc,
+                          selected: _selectedCentroCosto == cc,
+                          onTap: () => setState(() => _selectedCentroCosto = cc),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+
+                    const Text('Observación (opcional)', style: AppTheme.sectionLabelStyle),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _observacionController,
+                      decoration: InputDecoration(
+                        hintText: exigeDiio ? 'Ej. Tratamiento antiparasitario' : 'Ej. Ordeña AM',
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+
+                    ElevatedButton(
+                      onPressed: (_isLoading || isExceeded) ? null : _continuarOConfirmar,
+                      child: _isLoading
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Text(exigeDiio ? 'Continuar a DIIO' : 'Confirmar salida'),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
-
-              // Botones Inferiores: Cancelar y Confirmar retiro
-              Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFE2E8F0),
-                          foregroundColor: const Color(0xFF334155),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: const Text(
-                          'Cancelar',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: (_isLoading || _isQuantityExceeded) ? null : _confirmarRetiro,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Text(
-                                'Confirmar retiro',
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                              ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
