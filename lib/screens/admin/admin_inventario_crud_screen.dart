@@ -8,14 +8,19 @@ import '../../core/widgets/agro_ui_components.dart';
 import '../../models/insumo_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/sync_service.dart';
+import '../insumos/insumo_detail_screen.dart';
 import 'admin_ingreso_insumo_screen.dart';
 
 class AdminInventarioCrudScreen extends StatefulWidget {
   final bool onlyLowStockInitial;
+  final bool openCreateOnStart;
+  final InsumoModel? initialEditInsumo;
 
   const AdminInventarioCrudScreen({
     super.key,
     this.onlyLowStockInitial = false,
+    this.openCreateOnStart = false,
+    this.initialEditInsumo,
   });
 
   @override
@@ -30,6 +35,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
   String _selectedBodegaFilter = 'Todas';
   late bool _onlyLowStock;
   bool _showArchived = false;
+  bool _didAutoOpenForm = false;
 
   @override
   void initState() {
@@ -49,6 +55,22 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
         _bodegas = bodNames.toSet().toList();
         _applyFilter();
       });
+
+      if (!_didAutoOpenForm && (widget.openCreateOnStart || widget.initialEditInsumo != null)) {
+        _didAutoOpenForm = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (widget.initialEditInsumo != null) {
+            final match = _allInsumos.cast<InsumoModel?>().firstWhere(
+                  (i) => i?.id == widget.initialEditInsumo!.id,
+                  orElse: () => widget.initialEditInsumo,
+                );
+            _abrirFormularioProducto(productoActual: match);
+          } else if (widget.openCreateOnStart) {
+            _abrirFormularioProducto();
+          }
+        });
+      }
     }
   }
 
@@ -153,7 +175,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          isEdit ? 'Editar producto' : 'Crear nuevo producto',
+                          isEdit ? 'Editar insumo' : 'Crear nuevo insumo',
                           style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w800,
@@ -415,7 +437,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                         if (ctx.mounted) Navigator.of(ctx).pop();
                         await _loadData();
                       },
-                      child: Text(isEdit ? 'Guardar cambios' : 'Crear producto'),
+                      child: Text(isEdit ? 'Guardar cambios' : 'Crear insumo'),
                     ),
                   ],
                 ),
@@ -598,7 +620,13 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final lowStockTotal = _allInsumos.where((i) => i.activo && i.bajoStock).length;
+    final lowStockAllCount = _allInsumos.where((i) => i.activo && i.bajoStock).length;
+    final summaryTotal = _filtered.length;
+    final summaryLow = _filtered.where((i) => i.bajoStock).length;
+    final summaryValorizado = _filtered.fold<double>(
+      0.0,
+      (sum, i) => sum + (i.stockActual * i.precioReferencia),
+    );
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -607,18 +635,18 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
         foregroundColor: Colors.white,
         onPressed: () => _abrirFormularioProducto(),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Nuevo producto', style: TextStyle(fontWeight: FontWeight.w700)),
+        label: const Text('Nuevo insumo', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
       body: SafeArea(
         child: Column(
           children: [
             AgroHeader(
-              title: _onlyLowStock ? 'Alertas de stock' : 'Inventario CRUD',
-              subtitle: 'Gestión de catálogo, lotes FEFO y existencias',
+              title: _onlyLowStock ? 'Alertas de stock' : 'Gestor de insumos de bodega',
+              subtitle: 'Catálogo, lotes FEFO, vencimientos y existencias',
               onBack: () => Navigator.of(context).pop(),
               trailingActions: [
                 IconButton(
-                  tooltip: 'Registrar entrada',
+                  tooltip: 'Reponer stock',
                   icon: const Icon(Icons.south_rounded, color: AppColors.primary),
                   onPressed: () {
                     Navigator.of(context)
@@ -649,7 +677,7 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
               child: Row(
                 children: [
                   AgroFilterChipPill(
-                    label: 'Bajo mínimo ($lowStockTotal)',
+                    label: 'Bajo mínimo ($lowStockAllCount)',
                     selected: _onlyLowStock,
                     selectedColor: AppColors.warningAccent,
                     onTap: () {
@@ -700,7 +728,46 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 6),
+
+            // Barra resumen superior de la lista
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _buildSummaryMetric(
+                        label: 'Total',
+                        value: '$summaryTotal',
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    Container(width: 1, height: 28, color: AppColors.border),
+                    Expanded(
+                      child: _buildSummaryMetric(
+                        label: 'Bajo mínimo',
+                        value: '$summaryLow',
+                        color: summaryLow > 0 ? AppColors.warning : AppColors.success,
+                      ),
+                    ),
+                    Container(width: 1, height: 28, color: AppColors.border),
+                    Expanded(
+                      child: _buildSummaryMetric(
+                        label: 'Valorizado',
+                        value: formatClp(summaryValorizado),
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
             Expanded(
               child: _filtered.isEmpty
@@ -709,8 +776,8 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
                       children: const [
                         AgroEmptyState(
                           icon: Icons.inventory_2_outlined,
-                          title: 'Sin productos para este filtro',
-                          subtitle: 'Ajusta el buscador o crea un nuevo producto con el botón inferior.',
+                          title: 'Sin insumos para este filtro',
+                          subtitle: 'Ajusta el buscador o crea un nuevo insumo con el botón inferior.',
                         ),
                       ],
                     )
@@ -726,124 +793,285 @@ class _AdminInventarioCrudScreenState extends State<AdminInventarioCrudScreen> {
     );
   }
 
+  Widget _buildSummaryMetric({
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTheme.metadataStyle.copyWith(fontSize: 11.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleArchivarInsumo(InsumoModel item) async {
+    if (item.activo) {
+      await DatabaseHelper.instance.eliminarInsumoLocal(item.id);
+      await SyncService.instance.actualizarProductoRemoto(item.copyWith(activo: false));
+    } else {
+      await DatabaseHelper.instance.restaurarInsumoLocal(item.id);
+      await SyncService.instance.actualizarProductoRemoto(item.copyWith(activo: true));
+    }
+    await _loadData();
+  }
+
   Widget _buildCrudCard(InsumoModel item) {
     final isLow = item.bajoStock;
     final stockTone = item.stockStatus == StockStatusLevel.critical
         ? AgroBadgeTone.critical
         : (isLow ? AgroBadgeTone.warning : AgroBadgeTone.optimal);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
         color: AppColors.card,
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        border: Border.all(
-          color: item.stockStatus == StockStatusLevel.critical
-              ? AppColors.errorBorder
-              : (isLow ? AppColors.warningBorder : AppColors.border),
-          width: isLow ? 1.2 : 1.0,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AgroCategoryIcon(categoria: item.categoria, size: 44),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(item.nombre, style: AppTheme.itemTitleStyle),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${item.codigo} · ${formatBodegaShort(item.bodega)}${item.lote != null ? " · Lote ${item.lote}" : ""}',
-                      style: AppTheme.metadataStyle,
-                    ),
-                  ],
-                ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => InsumoDetailScreen(insumo: item)))
+                .then((_) => _loadData());
+          },
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+              border: Border.all(
+                color: item.stockStatus == StockStatusLevel.critical
+                    ? AppColors.errorBorder
+                    : (isLow ? AppColors.warningBorder : AppColors.border),
+                width: isLow ? 1.2 : 1.0,
               ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '${formatStockNumber(item.stockActual)} ${item.unidadMedida}',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: isLow ? AppColors.errorBar : AppColors.primary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AgroCategoryIcon(categoria: item.categoria, size: 42),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.nombre,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTheme.itemTitleStyle.copyWith(fontSize: 15),
+                            ),
+                            const SizedBox(height: 3),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  item.codigo,
+                                  style: AppTheme.monoStyle.copyWith(
+                                    fontSize: 11.5,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  '· ${item.categoria} · ${formatBodegaShort(item.bodega)}',
+                                  style: AppTheme.metadataStyle,
+                                ),
+                              ],
+                            ),
+                            if (item.lote != null || item.fechaVencimientoFormatted != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                '${item.lote != null ? "Lote ${item.lote}" : ""}${item.lote != null && item.fechaVencimientoFormatted != null ? " · " : ""}${item.fechaVencimientoFormatted != null ? "Vence ${item.fechaVencimientoFormatted}" : ""}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTheme.metadataStyle.copyWith(fontSize: 11.5),
+                              ),
+                            ],
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '${formatStockNumber(item.stockActual)} ${item.unidadMedida}',
+                                  style: AppTheme.monoStyle.copyWith(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: isLow ? AppColors.errorBar : AppColors.primary,
+                                  ),
+                                ),
+                                Text(
+                                  'Mín. ${formatStockNumber(item.stockMinimo)}',
+                                  style: AppTheme.metadataStyle.copyWith(
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                                AgroStatusBadge(
+                                  label: item.stockStatusLabel,
+                                  tone: stockTone,
+                                  compact: true,
+                                ),
+                                if (item.precioReferencia > 0)
+                                  Text(
+                                    formatClp(item.stockActual * item.precioReferencia),
+                                    style: AppTheme.monoStyle.copyWith(
+                                      fontSize: 11.5,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 3),
-                  AgroStatusBadge(label: item.stockStatusLabel, tone: stockTone, compact: true),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const Divider(height: 1),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ActionChip(
-                backgroundColor: AppColors.successLight,
-                side: const BorderSide(color: AppColors.successBorder),
-                avatar: const Icon(Icons.add_circle_outline, size: 16, color: AppColors.success),
-                label: const Text('Ingresar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.success)),
-                onPressed: () {
-                  Navigator.of(context)
-                      .push(MaterialPageRoute(builder: (_) => AdminIngresoInsumoScreen(preselectedInsumo: item)))
-                      .then((_) => _loadData());
-                },
-              ),
-              ActionChip(
-                backgroundColor: AppColors.surfaceSubtle,
-                side: const BorderSide(color: AppColors.border),
-                avatar: const Icon(Icons.tune_rounded, size: 16, color: AppColors.olive),
-                label: const Text('Ajustar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.olive)),
-                onPressed: () => _abrirDialogoAjusteDirecto(item),
-              ),
-              ActionChip(
-                backgroundColor: AppColors.surfaceSubtle,
-                side: const BorderSide(color: AppColors.border),
-                avatar: const Icon(Icons.edit_outlined, size: 16, color: AppColors.olive),
-                label: const Text('Editar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.olive)),
-                onPressed: () => _abrirFormularioProducto(productoActual: item),
-              ),
-              if (item.activo)
-                ActionChip(
-                  backgroundColor: AppColors.errorLight,
-                  side: const BorderSide(color: AppColors.errorBorder),
-                  avatar: const Icon(Icons.archive_outlined, size: 16, color: AppColors.error),
-                  label: const Text('Archivar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.error)),
-                  onPressed: () async {
-                    await DatabaseHelper.instance.eliminarInsumoLocal(item.id);
-                    await SyncService.instance.actualizarProductoRemoto(item.copyWith(activo: false));
-                    await _loadData();
-                  },
-                )
-              else
-                ActionChip(
-                  backgroundColor: AppColors.successLight,
-                  side: const BorderSide(color: AppColors.successBorder),
-                  avatar: const Icon(Icons.restore_rounded, size: 16, color: AppColors.success),
-                  label: const Text('Restaurar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.success)),
-                  onPressed: () async {
-                    await DatabaseHelper.instance.restaurarInsumoLocal(item.id);
-                    await SyncService.instance.actualizarProductoRemoto(item.copyWith(activo: true));
-                    await _loadData();
-                  },
                 ),
-            ],
+                const SizedBox(width: 6),
+                // Barra lateral derecha compacta de acciones
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceLow,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Reponer',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(minWidth: 36, minHeight: 34),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.add_circle_outline, size: 19, color: AppColors.success),
+                        onPressed: () {
+                          Navigator.of(context)
+                              .push(
+                                MaterialPageRoute(
+                                  builder: (_) => AdminIngresoInsumoScreen(preselectedInsumo: item),
+                                ),
+                              )
+                              .then((_) => _loadData());
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Ajustar stock',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(minWidth: 36, minHeight: 34),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.tune_rounded, size: 19, color: AppColors.primary),
+                        onPressed: () => _abrirDialogoAjusteDirecto(item),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: 'Más acciones',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 36, minHeight: 34),
+                        icon: const Icon(Icons.more_vert_rounded, size: 19, color: AppColors.olive),
+                        onSelected: (action) async {
+                          switch (action) {
+                            case 'reponer':
+                              Navigator.of(context)
+                                  .push(
+                                    MaterialPageRoute(
+                                      builder: (_) => AdminIngresoInsumoScreen(preselectedInsumo: item),
+                                    ),
+                                  )
+                                  .then((_) => _loadData());
+                              break;
+                            case 'ajustar':
+                              await _abrirDialogoAjusteDirecto(item);
+                              break;
+                            case 'editar':
+                              await _abrirFormularioProducto(productoActual: item);
+                              break;
+                            case 'archivar':
+                              await _toggleArchivarInsumo(item);
+                              break;
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
+                            value: 'reponer',
+                            child: Row(
+                              children: [
+                                Icon(Icons.add_circle_outline, size: 18, color: AppColors.success),
+                                SizedBox(width: 8),
+                                Text('Reponer'),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'ajustar',
+                            child: Row(
+                              children: [
+                                Icon(Icons.tune_rounded, size: 18, color: AppColors.primary),
+                                SizedBox(width: 8),
+                                Text('Ajustar stock'),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'editar',
+                            child: Row(
+                              children: [
+                                Icon(Icons.edit_outlined, size: 18, color: AppColors.olive),
+                                SizedBox(width: 8),
+                                Text('Editar'),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'archivar',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.activo ? Icons.archive_outlined : Icons.restore_rounded,
+                                  size: 18,
+                                  color: item.activo ? AppColors.error : AppColors.success,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(item.activo ? 'Archivar' : 'Restaurar'),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }

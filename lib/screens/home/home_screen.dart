@@ -5,13 +5,13 @@ import '../../core/database/database_helper.dart';
 import '../../core/state/agro_data_bus.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/agro_ui_components.dart';
-import '../../core/widgets/movement_timeline_card.dart';
 import '../../models/insumo_model.dart';
 import '../../models/sync_transaction_model.dart';
 import '../../services/auth_service.dart';
 import '../admin/admin_ingreso_insumo_screen.dart';
 import '../alertas/control_alertas_screen.dart';
 import '../animales/ficha_animal_screen.dart';
+import '../insumos/insumo_detail_screen.dart';
 import '../retiros/transferencia_bodega_sheet.dart';
 
 /// Pantalla 3: Dashboard Operativo AgroStock Field.
@@ -365,7 +365,8 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Expanded(
                   child: _buildKpiCard(
-                    title: 'Bajo mínimo',
+                    title: 'Insumos bajo mín.',
+                    subtitle: criticalStockCount > 0 ? '$criticalStockCount críticos' : 'Ver alertas',
                     value: '$lowStockCount',
                     valueColor: criticalStockCount > 0
                         ? AppColors.errorBar
@@ -384,6 +385,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: _buildKpiCard(
                     title: 'Movimientos hoy',
+                    subtitle: 'Kardex del día',
                     value: '${todayMovs.length}',
                     valueColor: AppColors.primary,
                     icon: Icons.swap_vert_rounded,
@@ -393,7 +395,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _buildKpiCard(
-                    title: 'Cola Offline',
+                    title: 'Cola de envíos',
+                    subtitle: _pendingCount > 0 ? 'Por sincronizar' : 'Al día',
                     value: '$_pendingCount',
                     valueColor: _pendingCount > 0 ? AppColors.warning : AppColors.emerald,
                     icon: Icons.cloud_upload_outlined,
@@ -405,15 +408,15 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 16),
 
             // Acciones rápidas respetando RBAC
-            const Text('Acciones rápidas', style: AppTheme.sectionLabelStyle),
+            const Text('ACCIONES RÁPIDAS DE BODEGA', style: AppTheme.sectionLabelStyle),
             const SizedBox(height: 10),
 
             Row(
               children: [
                 Expanded(
                   child: _buildPrimaryActionCard(
-                    title: 'Registrar Salida',
-                    subtitle: 'Consumo en terreno',
+                    title: 'Salida de insumo',
+                    subtitle: 'Uso en lechería o potreros',
                     icon: Icons.north_rounded,
                     bgColor: AppColors.outflow,
                     onTap: () {
@@ -429,8 +432,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _buildPrimaryActionCard(
-                      title: 'Registrar Ingreso',
-                      subtitle: 'Entrada a bodega',
+                      title: 'Ingreso a bodega',
+                      subtitle: 'Reposición rápida de stock',
                       icon: Icons.south_rounded,
                       bgColor: AppColors.emerald,
                       onTap: () {
@@ -452,7 +455,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: _buildSecondaryActionButton(
                     icon: Icons.pets_outlined,
-                    label: 'DIIO / Resguardo',
+                    label: 'Resguardo DIIO',
                     onTap: () {
                       Navigator.of(context)
                           .push(MaterialPageRoute(builder: (_) => const FichaAnimalScreen()))
@@ -465,7 +468,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     child: _buildSecondaryActionButton(
                       icon: Icons.swap_horiz_rounded,
-                      label: 'Traspaso bodega',
+                      label: 'Traspasar bodega',
                       onTap: _openTransferSheet,
                     ),
                   ),
@@ -508,7 +511,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Ingresar Compra con Guía / Factura',
+                              'Registrar Compra (Guía / Factura)',
                               style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w700,
@@ -516,7 +519,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                             Text(
-                              'Recepción multipunto valorizada en CLP y lotes FEFO',
+                              'Ingreso con proveedor, costo CLP y lote FEFO',
                               style: AppTheme.metadataStyle,
                             ),
                           ],
@@ -534,13 +537,24 @@ class _HomeScreenState extends State<HomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Últimos movimientos', style: AppTheme.sectionLabelStyle),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('ÚLTIMOS MOVIMIENTOS', style: AppTheme.sectionLabelStyle),
+                      Text(
+                        'Toca un movimiento para ver su detalle',
+                        style: AppTheme.metadataStyle,
+                      ),
+                    ],
+                  ),
+                ),
                 TextButton(
                   onPressed: () => widget.onTabChange(3),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('Ver todos'),
+                      Text('Ver Kardex'),
                       SizedBox(width: 2),
                       Icon(Icons.chevron_right_rounded, size: 18),
                     ],
@@ -548,14 +562,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
 
             if (recentActivity.isEmpty)
               AgroEmptyState(
                 icon: Icons.receipt_long_outlined,
                 title: 'Sin movimientos registrados',
                 subtitle: 'Registra una salida o ingreso rápido en la pestaña Kardex.',
-                actionLabel: 'Registrar Salida',
+                actionLabel: 'Salida de insumo',
                 onAction: () {
                   if (widget.onOpenKardexMode != null) {
                     widget.onOpenKardexMode!('SALIDA');
@@ -565,7 +579,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               )
             else
-              ...recentActivity.map((tx) => MovementTimelineCard(tx: tx)),
+              ...recentActivity.map(_buildRecentMovementRow),
           ],
         ),
       ),
@@ -634,8 +648,487 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  String _formatHora(String iso) {
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String _formatDateTime(String iso) {
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      final dd = dt.day.toString().padLeft(2, '0');
+      final mm = dt.month.toString().padLeft(2, '0');
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final min = dt.minute.toString().padLeft(2, '0');
+      return '$dd-$mm-${dt.year} $hh:$min';
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  Future<void> _openInsumoFromMovement(SyncTransactionModel tx) async {
+    InsumoModel? match;
+    for (final ins in _allInsumos) {
+      if (ins.id == tx.insumoId) {
+        match = ins;
+        break;
+      }
+    }
+    match ??= await DatabaseHelper.instance.getInsumoById(tx.insumoId);
+    if (!mounted) return;
+    if (match != null) {
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => InsumoDetailScreen(insumo: match!)))
+          .then((_) => _loadData());
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('La ficha de este insumo no está disponible en el catálogo local.'),
+        ),
+      );
+    }
+  }
+
+  void _showMovementDetailSheet(SyncTransactionModel tx) {
+    HapticFeedback.selectionClick();
+    final isIngreso = tx.isIngreso;
+    final isTraspaso = tx.isTraspaso;
+    final isSent = tx.syncStatus == 'SINCRONIZADO';
+    final isErr = tx.syncStatus == 'ERROR';
+    final sign = isIngreso ? '+' : (isTraspaso ? '' : '-');
+    final cantFmt = formatStockNumber(tx.cantidad);
+
+    final String tipoLabel = isIngreso
+        ? 'Entrada a bodega'
+        : (isTraspaso ? 'Traspaso entre bodegas' : 'Salida / Consumo');
+    final IconData dirIcon = isIngreso
+        ? Icons.south_rounded
+        : (isTraspaso ? Icons.swap_horiz_rounded : Icons.north_rounded);
+    final Color iconBg = isIngreso
+        ? AppColors.successLight
+        : (isTraspaso ? AppColors.infoLight : AppColors.outflowLight);
+    final Color iconFg = isIngreso
+        ? AppColors.success
+        : (isTraspaso ? AppColors.info : AppColors.outflow);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          top: false,
+          child: DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.72,
+            minChildSize: 0.45,
+            maxChildSize: 0.92,
+            builder: (_, scrollCtrl) {
+              return SingleChildScrollView(
+                controller: scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: AppColors.inputBorder,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: iconBg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(dirIcon, color: iconFg, size: 24),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tipoLabel,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                'Folio ${tx.shortUuid} · ${_formatDateTime(tx.fechaLocal)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTheme.metadataStyle,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        AgroStatusBadge(
+                          label: isSent ? 'Sincronizado' : (isErr ? 'Error' : 'Pendiente'),
+                          tone: isSent
+                              ? AgroBadgeTone.optimal
+                              : (isErr ? AgroBadgeTone.critical : AgroBadgeTone.warning),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Column(
+                        children: [
+                          _buildDetailSheetRow('Insumo', tx.insumoNombre),
+                          if (tx.insumoCodigo.isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow('Código SKU', tx.insumoCodigo, mono: true),
+                          ],
+                          const Divider(height: 18),
+                          _buildDetailSheetRow('Tipo', tx.tipoMovimiento),
+                          const Divider(height: 18),
+                          _buildDetailSheetRow(
+                            'Cantidad',
+                            '$sign$cantFmt ${tx.unidadMedida}',
+                            valueColor: iconFg,
+                          ),
+                          if (tx.stockResultante != null) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow(
+                              'Stock resultante',
+                              '${formatStockNumber(tx.stockResultante!)} ${tx.unidadMedida}',
+                            ),
+                          ],
+                          if (tx.centroCosto != null && tx.centroCosto!.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow(
+                              isIngreso ? 'Bodega / Origen' : 'Centro de costo',
+                              tx.centroCosto!.trim(),
+                            ),
+                          ],
+                          if (tx.bodegaDestino != null && tx.bodegaDestino!.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow('Bodega destino', tx.bodegaDestino!.trim()),
+                          ],
+                          if (tx.diio != null && tx.diio!.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow(
+                              'Animal (DIIO)',
+                              DatabaseHelper.instance.formatDiioDisplay(tx.diio!),
+                            ),
+                          ],
+                          if (tx.lote != null && tx.lote!.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow('Lote (FEFO)', tx.lote!.trim()),
+                          ],
+                          if (tx.documentoReferencia != null &&
+                              tx.documentoReferencia!.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow('Documento / Guía', tx.documentoReferencia!.trim()),
+                          ],
+                          if (tx.observacion.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow('Observación', tx.observacion.trim()),
+                          ],
+                          const Divider(height: 18),
+                          _buildDetailSheetRow('Fecha y hora', _formatDateTime(tx.fechaLocal)),
+                          const Divider(height: 18),
+                          _buildDetailSheetRow(
+                            'Usuario',
+                            tx.rutUsuario.isNotEmpty ? tx.rutUsuario : 'No informado',
+                          ),
+                          const Divider(height: 18),
+                          _buildDetailSheetRow('Folio / UUID', tx.clientUuid, mono: true),
+                          if (tx.serverId != null && tx.serverId!.trim().isNotEmpty) ...[
+                            const Divider(height: 18),
+                            _buildDetailSheetRow('ID servidor', tx.serverId!.trim(), mono: true),
+                          ],
+                          const Divider(height: 18),
+                          _buildDetailSheetRow(
+                            'Estado sync',
+                            isSent
+                                ? 'Sincronizado'
+                                : (isErr
+                                    ? 'Error (${tx.intentos}/5)${tx.errorMensaje != null ? ": ${tx.errorMensaje}" : ""}'
+                                    : 'Pendiente de envío'),
+                            valueColor: isSent
+                                ? AppColors.success
+                                : (isErr ? AppColors.error : AppColors.warning),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              _openInsumoFromMovement(tx);
+                            },
+                            icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                            label: const Text('Ver insumo'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('Cerrar'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDetailSheetRow(
+    String label,
+    String value, {
+    bool mono = false,
+    Color? valueColor,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          flex: 4,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 6,
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: (mono ? AppTheme.monoStyle : const TextStyle()).copyWith(
+              fontSize: mono ? 12.5 : 13.5,
+              fontWeight: FontWeight.w700,
+              color: valueColor ?? AppColors.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecentMovementRow(SyncTransactionModel tx) {
+    final isIngreso = tx.isIngreso;
+    final isTraspaso = tx.isTraspaso;
+    final isSent = tx.syncStatus == 'SINCRONIZADO';
+    final isErr = tx.syncStatus == 'ERROR';
+
+    final IconData dirIcon;
+    final Color iconBg;
+    final Color iconFg;
+    final Color qtyColor;
+    final String sign;
+
+    if (isIngreso) {
+      dirIcon = Icons.south_rounded;
+      iconBg = AppColors.successLight;
+      iconFg = AppColors.success;
+      qtyColor = AppColors.success;
+      sign = '+';
+    } else if (isTraspaso) {
+      dirIcon = Icons.swap_horiz_rounded;
+      iconBg = AppColors.infoLight;
+      iconFg = AppColors.info;
+      qtyColor = AppColors.info;
+      sign = '';
+    } else {
+      dirIcon = Icons.north_rounded;
+      iconBg = AppColors.outflowLight;
+      iconFg = AppColors.outflow;
+      qtyColor = AppColors.outflow;
+      sign = '-';
+    }
+
+    final cantFmt = formatStockNumber(tx.cantidad);
+    final hora = _formatHora(tx.fechaLocal);
+
+    final String contextLine;
+    if (tx.centroCosto != null && tx.centroCosto!.trim().isNotEmpty) {
+      contextLine = tx.observacion.trim().isNotEmpty &&
+              !tx.observacion.toLowerCase().contains(tx.centroCosto!.toLowerCase())
+          ? '${tx.centroCosto} · ${tx.observacion}'
+          : tx.centroCosto!;
+    } else if (tx.observacion.trim().isNotEmpty) {
+      contextLine = tx.observacion.trim();
+    } else if (isIngreso) {
+      contextLine = tx.documentoReferencia != null && tx.documentoReferencia!.isNotEmpty
+          ? 'Guía ${tx.documentoReferencia}'
+          : 'Recepción en bodega';
+    } else {
+      contextLine = 'Consumo en terreno';
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        child: InkWell(
+          onTap: () => _showMovementDetailSheet(tx),
+          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(dirIcon, color: iconFg, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              tx.insumoNombre,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$sign$cantFmt ${tx.unidadMedida}',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: qtyColor,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        contextLine,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (hora.isNotEmpty)
+                            Text(
+                              hora,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          if (tx.rutUsuario.isNotEmpty)
+                            Text(
+                              '· ${tx.rutUsuario}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          if (tx.diio != null && tx.diio!.isNotEmpty)
+                            AgroStatusBadge(
+                              label: 'DIIO ${DatabaseHelper.instance.formatDiioDisplay(tx.diio!)}',
+                              tone: AgroBadgeTone.info,
+                              icon: Icons.pets_outlined,
+                              compact: true,
+                            ),
+                          AgroStatusBadge(
+                            label: isSent
+                                ? (isTraspaso ? 'Local' : 'Enviado')
+                                : (isErr ? 'Error' : 'Pendiente'),
+                            tone: isSent
+                                ? AgroBadgeTone.optimal
+                                : (isErr ? AgroBadgeTone.critical : AgroBadgeTone.warning),
+                            compact: true,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted, size: 20),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildKpiCard({
     required String title,
+    required String subtitle,
     required String value,
     required Color valueColor,
     required IconData icon,
@@ -659,7 +1152,13 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 19, color: valueColor),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Icon(icon, size: 19, color: valueColor),
+                  const Icon(Icons.chevron_right_rounded, size: 15, color: AppColors.textMuted),
+                ],
+              ),
               const SizedBox(height: 8),
               Text(
                 value,
@@ -672,7 +1171,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
                   color: AppColors.textSecondary,
                 ),
               ),
