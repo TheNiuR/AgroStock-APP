@@ -38,6 +38,50 @@ MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_MINUTES = 5
 
 
+def _ensure_not_locked(user: Usuario, now: datetime) -> None:
+    """Lanza HTTP 429 si la cuenta del usuario se encuentra bloqueada temporalmente."""
+    if user.locked_until:
+        locked_until = user.locked_until
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Cuenta bloqueada temporalmente por múltiples intentos fallidos.",
+            )
+
+
+async def _handle_failed_pin_attempt(
+    db: AsyncSession, user: Usuario, now: datetime, *, accion: str
+) -> None:
+    """Incrementa intentos fallidos, aplica lockout, audita y lanza HTTP 401."""
+    user.failed_attempts += 1
+    if user.failed_attempts >= MAX_FAILED_ATTEMPTS:
+        user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
+        user.failed_attempts = 0
+    fail_audit = RegistroAuditoria(
+        id_usuario=user.id_usuario,
+        accion=accion,
+        entidad="usuario",
+        id_entidad=user.id_usuario,
+        detalle={"failed_attempts": user.failed_attempts},
+    )
+    db.add(fail_audit)
+    await db.commit()
+    if is_supabase_enabled():
+        fire_and_forget_supabase(
+            mirror_user_and_audit(
+                usuario_payload=serialize_usuario(user),
+                auditoria_payload=serialize_auditoria(fail_audit),
+                rol_nombre=user.rol.nombre_rol if user.rol else None,
+            )
+        )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="PIN incorrecto.",
+    )
+
+
 @router.post(
     "/login",
     response_model=TokenResponse,
@@ -72,42 +116,10 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
         )
 
     now = datetime.now(timezone.utc)
-    if user.locked_until:
-        locked_until = user.locked_until
-        if locked_until.tzinfo is None:
-            locked_until = locked_until.replace(tzinfo=timezone.utc)
-        if locked_until > now:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Cuenta bloqueada temporalmente por múltiples intentos fallidos.",
-            )
+    _ensure_not_locked(user, now)
 
     if not verify_pin(req.pin, user.pin_hash):
-        user.failed_attempts += 1
-        if user.failed_attempts >= MAX_FAILED_ATTEMPTS:
-            user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
-            user.failed_attempts = 0
-        fail_audit = RegistroAuditoria(
-            id_usuario=user.id_usuario,
-            accion="LOGIN_FALLIDO",
-            entidad="usuario",
-            id_entidad=user.id_usuario,
-            detalle={"failed_attempts": user.failed_attempts},
-        )
-        db.add(fail_audit)
-        await db.commit()
-        if is_supabase_enabled():
-            fire_and_forget_supabase(
-                mirror_user_and_audit(
-                    usuario_payload=serialize_usuario(user),
-                    auditoria_payload=serialize_auditoria(fail_audit),
-                    rol_nombre=user.rol.nombre_rol,
-                )
-            )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="PIN incorrecto.",
-        )
+        await _handle_failed_pin_attempt(db, user, now, accion="LOGIN_FALLIDO")
 
     user.failed_attempts = 0
     user.locked_until = None
@@ -208,16 +220,24 @@ async def register_request(req: RegisterRequest, db: AsyncSession = Depends(get_
     }
 
 
-@router.post("/verify-pin")
+@router.post(
+    "/verify-pin",
+    dependencies=[Depends(rate_limit_dependency(10, 60, "verify_pin"))],
+)
 async def verify_user_pin(
     req: VerifyPinRequest,
     user: Usuario = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
+    now = datetime.now(timezone.utc)
+    _ensure_not_locked(user, now)
+
     if not verify_pin(req.pin, user.pin_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="PIN incorrecto.",
-        )
+        await _handle_failed_pin_attempt(db, user, now, accion="VERIFY_PIN_FALLIDO")
+
+    user.failed_attempts = 0
+    user.locked_until = None
+    await db.commit()
     return {"valid": True, "id_usuario": user.id_usuario}
 
 

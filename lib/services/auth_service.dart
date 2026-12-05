@@ -9,6 +9,13 @@ import '../core/database/database_helper.dart';
 import '../models/user_model.dart';
 import 'secure_token_store.dart';
 
+class RemoteAuthRejectedException implements Exception {
+  final String message;
+  RemoteAuthRejectedException(this.message);
+  @override
+  String toString() => message;
+}
+
 class AuthService {
   static final AuthService instance = AuthService._init();
   AuthService._init();
@@ -17,6 +24,11 @@ class AuthService {
   static const int _pbkdf2Iterations = 10000;
   static const int _pbkdf2KeyLength = 32;
   static const int _saltLength = 16;
+  static const int _maxOfflineAttempts = 5;
+  static const Duration _offlineLockDuration = Duration(minutes: 5);
+
+  static final Map<String, int> _offlineFailures = {};
+  static final Map<String, DateTime> _offlineLocks = {};
 
   UserModel? _currentUser;
   UserModel? get currentUser => _currentUser;
@@ -134,6 +146,8 @@ class AuthService {
         final data = jsonDecode(response.body);
         final user = UserModel.fromJson(data);
         _currentUser = user;
+        _offlineFailures.remove(cleanRut);
+        _offlineLocks.remove(cleanRut);
 
         await SecureTokenStore.instance.saveTokens(
           user.rut,
@@ -167,39 +181,44 @@ class AuthService {
         );
 
         return user;
-      } else if (response.statusCode == 429) {
-        final err = jsonDecode(response.body);
-        throw Exception(err['detail'] ?? 'Cuenta bloqueada temporalmente por intentos fallidos.');
-      } else if (response.statusCode == 401 || response.statusCode == 403) {
-        // Si el servidor respondió explícitamente 401/403, respetar el rechazo de credenciales
-        String detail = 'Credenciales incorrectas o usuario inactivo.';
+      } else if (response.statusCode >= 400) {
+        String detail = response.statusCode == 429
+            ? 'Cuenta bloqueada temporalmente por intentos fallidos.'
+            : (response.statusCode >= 500
+                ? 'Error del servidor (HTTP ${response.statusCode}).'
+                : 'Credenciales incorrectas o usuario inactivo.');
         try {
           final err = jsonDecode(response.body);
           if (err is Map && err['detail'] != null) {
             detail = err['detail'].toString();
           }
         } catch (_) {}
-        throw Exception(detail);
+        throw RemoteAuthRejectedException(detail);
       }
-    } on Exception catch (e) {
-      final msg = e.toString();
-      if (msg.contains('bloqueada') ||
-          msg.contains('bloqueo') ||
-          msg.contains('PIN incorrecto') ||
-          msg.contains('Credenciales') ||
-          msg.contains('inactivo') ||
-          msg.contains('no encontrado')) {
-        rethrow;
-      }
+    } on RemoteAuthRejectedException {
+      rethrow;
+    } catch (_) {
       // Ante fallo de red o timeout en terreno, procedemos con autenticación offline SQLite
     }
 
     // 2. Autenticación Offline-First desde SQLite (solo hash PBKDF2)
+    final lockUntil = _offlineLocks[cleanRut];
+    if (lockUntil != null) {
+      if (DateTime.now().isBefore(lockUntil)) {
+        throw Exception('Cuenta bloqueada temporalmente por múltiples intentos fallidos.');
+      } else {
+        _offlineLocks.remove(cleanRut);
+        _offlineFailures.remove(cleanRut);
+      }
+    }
+
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query('usuarios', where: 'activo = 1');
     for (final row in rows) {
       if (normalizeRut(row['rut']?.toString() ?? '') != cleanRut) continue;
       if (!verifyLocalPin(cleanRut, pin, row['pin_hash']?.toString())) continue;
+      _offlineFailures.remove(cleanRut);
+      _offlineLocks.remove(cleanRut);
       final base = UserModel.fromMap(row);
       final user = UserModel(
         rut: base.rut,
@@ -212,6 +231,14 @@ class AuthService {
       _currentUser = user;
       return user;
     }
+
+    final failures = (_offlineFailures[cleanRut] ?? 0) + 1;
+    if (failures >= _maxOfflineAttempts) {
+      _offlineLocks[cleanRut] = DateTime.now().add(_offlineLockDuration);
+      _offlineFailures.remove(cleanRut);
+      throw Exception('Cuenta bloqueada temporalmente por múltiples intentos fallidos.');
+    }
+    _offlineFailures[cleanRut] = failures;
 
     throw Exception('Credenciales incorrectas o PIN de 6 dígitos no válido.');
   }

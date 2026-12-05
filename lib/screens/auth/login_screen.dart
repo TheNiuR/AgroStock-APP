@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
@@ -177,140 +178,163 @@ class _LoginScreenState extends State<LoginScreen> {
     final pinCtrl = TextEditingController();
     String rolSolicitado = 'OPERARIO';
 
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 14,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: AppColors.inputBorder,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Solicitar creación de cuenta',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.textPrimary,
-                            ),
+    try {
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.card,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
+        ),
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              return Padding(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 14,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: AppColors.inputBorder,
+                            borderRadius: BorderRadius.circular(2),
                           ),
                         ),
-                        IconButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                    const Text(
-                      'Tu cuenta quedará pendiente hasta que el Administrador la apruebe en el panel de Administración.',
-                      style: AppTheme.metadataStyle,
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: rutCtrl,
-                      decoration: const InputDecoration(labelText: 'RUT (Ej: 22.222.222-2)'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: nombreCtrl,
-                      decoration: const InputDecoration(labelText: 'Nombre completo'),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      initialValue: rolSolicitado,
-                      decoration: const InputDecoration(labelText: 'Rol solicitado'),
-                      items: const [
-                        DropdownMenuItem(value: 'OPERARIO', child: Text('Operario de terreno')),
-                        DropdownMenuItem(value: 'OPERARIO_SANITARIO', child: Text('Operario Sanitario (DIIO)')),
-                        DropdownMenuItem(value: 'ASISTENTE_BODEGA', child: Text('Bodeguero / Asistente')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setModalState(() => rolSolicitado = v);
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: pinCtrl,
-                      keyboardType: TextInputType.number,
-                      maxLength: 6,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'PIN de 6 dígitos'),
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: () async {
-                        if (rutCtrl.text.trim().isEmpty ||
-                            nombreCtrl.text.trim().isEmpty ||
-                            pinCtrl.text.length != 6) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Completa RUT, nombre y un PIN de 6 dígitos.')),
-                          );
-                          return;
-                        }
-                        final remoto = await SyncService.instance.solicitarCuentaRemota(
-                          rut: rutCtrl.text,
-                          nombre: nombreCtrl.text,
-                          rol: rolSolicitado,
-                          pin: pinCtrl.text,
-                        );
-                        await DatabaseHelper.instance.registrarSolicitudCuentaLocal(
-                          rut: rutCtrl.text,
-                          nombre: nombreCtrl.text,
-                          rol: rolSolicitado,
-                          pin: pinCtrl.text,
-                        );
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                remoto.ok
-                                    ? 'Solicitud enviada · Pendiente de aprobación del Administrador.'
-                                    : 'Solicitud guardada localmente · ${remoto.message}',
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Solicitar creación de cuenta',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textPrimary,
                               ),
-                              backgroundColor: AppColors.emeraldDark,
                             ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                      const Text(
+                        'Tu cuenta quedará pendiente hasta que el Administrador la apruebe en el panel de Administración.',
+                        style: AppTheme.metadataStyle,
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: rutCtrl,
+                        decoration: const InputDecoration(labelText: 'RUT (Ej: 22.222.222-2)'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: nombreCtrl,
+                        decoration: const InputDecoration(labelText: 'Nombre completo'),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: rolSolicitado,
+                        decoration: const InputDecoration(labelText: 'Rol solicitado'),
+                        items: const [
+                          DropdownMenuItem(value: 'OPERARIO', child: Text('Operario de terreno')),
+                          DropdownMenuItem(value: 'OPERARIO_SANITARIO', child: Text('Operario Sanitario (DIIO)')),
+                          DropdownMenuItem(value: 'ASISTENTE_BODEGA', child: Text('Bodeguero / Asistente')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => rolSolicitado = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: pinCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        obscureText: true,
+                        decoration: const InputDecoration(labelText: 'PIN de 6 dígitos'),
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final rut = rutCtrl.text.trim();
+                          final nombre = nombreCtrl.text.trim();
+                          final pin = pinCtrl.text.trim();
+                          if (rut.isEmpty ||
+                              nombre.isEmpty ||
+                              !RegExp(r'^\d{6}$').hasMatch(pin)) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Completa RUT, nombre y un PIN numérico de 6 dígitos.'),
+                              ),
+                            );
+                            return;
+                          }
+                          final remoto = await SyncService.instance.solicitarCuentaRemota(
+                            rut: rut,
+                            nombre: nombre,
+                            rol: rolSolicitado,
+                            pin: pin,
                           );
-                        }
-                      },
-                      child: const Text('Enviar solicitud de cuenta'),
-                    ),
-                  ],
+                          if (remoto.statusCode != null && remoto.statusCode! >= 400) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(remoto.message),
+                                  backgroundColor: AppColors.errorBar,
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          await DatabaseHelper.instance.registrarSolicitudCuentaLocal(
+                            rut: rut,
+                            nombre: nombre,
+                            rol: rolSolicitado,
+                            pin: pin,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  remoto.ok
+                                      ? 'Solicitud enviada · Pendiente de aprobación del Administrador.'
+                                      : 'Solicitud guardada localmente · ${remoto.message}',
+                                ),
+                                backgroundColor: AppColors.emeraldDark,
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Enviar solicitud de cuenta'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
-        );
-      },
-    );
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      rutCtrl.dispose();
+      nombreCtrl.dispose();
+      pinCtrl.dispose();
+    }
   }
 
   @override
@@ -375,18 +399,20 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
 
                   // Perfiles rápidos demo (PIN 123456)
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (int i = 0; i < _demoProfiles.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 6),
-                          _buildQuickRoleChip(_demoProfiles[i].label, _demoProfiles[i].rut),
+                  if (kDebugMode) ...[
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (int i = 0; i < _demoProfiles.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 6),
+                            _buildQuickRoleChip(_demoProfiles[i].label, _demoProfiles[i].rut),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Tarjeta RUT + PIN
                   Container(

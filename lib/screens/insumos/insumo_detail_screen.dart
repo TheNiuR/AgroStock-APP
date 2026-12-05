@@ -322,12 +322,14 @@ class _InsumoDetailScreenState extends State<InsumoDetailScreen> {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _abrirTraspaso,
-                      icon: const Icon(Icons.swap_horiz_rounded, size: 20),
-                      label: const Text('Traspasar a otra bodega'),
-                    ),
+                    if (canReceive) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _abrirTraspaso,
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 20),
+                        label: const Text('Traspasar a otra bodega'),
+                      ),
+                    ],
 
                     const SizedBox(height: 20),
                     const Text('Últimos movimientos de este insumo', style: AppTheme.sectionLabelStyle),

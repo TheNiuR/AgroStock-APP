@@ -48,7 +48,8 @@ class SyncTransactionModel {
 
   bool get isIngreso => tipoMovimiento.toUpperCase() == 'INGRESO';
   bool get isTraspaso => tipoMovimiento.toUpperCase() == 'TRASPASO';
-  bool get isSalida => !isIngreso && !isTraspaso;
+  bool get isAjuste => tipoMovimiento.toUpperCase() == 'AJUSTE';
+  bool get isSalida => !isIngreso && !isTraspaso && !isAjuste;
 
   String get shortUuid {
     if (clientUuid.length <= 10) return clientUuid;

@@ -19,7 +19,7 @@ from backend.models import (
 )
 from backend.mongo_outbox import build_event_document
 from backend.schemas import CompraCreate
-from backend.security import Permission, get_current_user, require_permission
+from backend.security import Permission, require_permission
 
 router = APIRouter(tags=["Compras y Recepción"])
 
@@ -136,6 +136,8 @@ async def registrar_compra(
         db.add(detalle)
 
         upd_values: dict = {"stock_actual": Producto.stock_actual + item.cantidad}
+        if item.costo_unitario > 0:
+            upd_values["precio_referencia"] = item.costo_unitario
         if item.lote and item.lote.strip():
             upd_values["lote"] = item.lote.strip()
         if item.fecha_vencimiento and item.fecha_vencimiento.strip():
@@ -212,7 +214,7 @@ async def registrar_compra(
 async def listar_compras(
     limit: int = 50,
     mes: str | None = None,
-    user: Usuario = Depends(get_current_user),
+    user: Usuario = Depends(require_permission(Permission.INGRESO_DOCUMENTO)),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = (
@@ -226,19 +228,19 @@ async def listar_compras(
         try:
             year_s, month_s = mes.strip().split("-")
             year, month = int(year_s), int(month_s)
-            if not (1 <= month <= 12):
+            if not (1900 <= year <= 2100) or not (1 <= month <= 12):
                 raise ValueError
+            start_dt = datetime(year, month, 1, tzinfo=timezone.utc)
+            end_dt = (
+                datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+                if month == 12
+                else datetime(year, month + 1, 1, tzinfo=timezone.utc)
+            )
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Parámetro 'mes' inválido. Formato esperado: YYYY-MM.",
             )
-        start_dt = datetime(year, month, 1, tzinfo=timezone.utc)
-        end_dt = (
-            datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-            if month == 12
-            else datetime(year, month + 1, 1, tzinfo=timezone.utc)
-        )
         stmt = stmt.where(Compra.creado_en >= start_dt, Compra.creado_en < end_dt)
 
     rows = (await db.execute(stmt)).scalars().all()

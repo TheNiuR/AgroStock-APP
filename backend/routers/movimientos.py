@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -151,11 +151,11 @@ async def listar_eventos_outbox(
 
 @router.get("/api/v1/movimientos")
 async def listar_movimientos(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=200),
     user: Usuario = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(Movimiento).order_by(Movimiento.recibido_en.desc()).limit(min(limit, 200))
+    stmt = select(Movimiento).order_by(Movimiento.recibido_en.desc()).limit(limit)
     if not has_permission(user.rol.nombre_rol, Permission.CONSULTAR_BITACORA_GLOBAL):
         stmt = stmt.where(Movimiento.id_usuario == user.id_usuario)
 

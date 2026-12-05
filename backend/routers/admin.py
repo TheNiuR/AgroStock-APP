@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -187,19 +187,45 @@ async def actualizar_usuario(
     if not objetivo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado.")
 
+    current_role = objetivo.rol.nombre_rol if objetivo.rol else None
+    if objetivo.id_usuario == user.id_usuario and (
+        req.activo is False
+        or (req.nombre_rol is not None and req.nombre_rol != current_role)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No puedes desactivar o degradar tu propia cuenta.",
+        )
+
+    should_revoke_tokens = False
     if req.nombre_completo is not None:
         objetivo.nombre_completo = req.nombre_completo.strip()
     if req.activo is not None:
         objetivo.activo = req.activo
+        if req.activo is False:
+            should_revoke_tokens = True
     if req.pin is not None:
         objetivo.pin_hash = hash_pin(req.pin)
+        should_revoke_tokens = True
     if req.nombre_rol is not None:
         rol = (
             await db.execute(select(Rol).where(Rol.nombre_rol == req.nombre_rol))
         ).scalar_one_or_none()
         if not rol:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rol inválido.")
+        if rol.id_rol != objetivo.id_rol:
+            should_revoke_tokens = True
         objetivo.id_rol = rol.id_rol
+
+    if should_revoke_tokens:
+        await db.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.id_usuario == objetivo.id_usuario,
+                RefreshToken.revoked.is_(False),
+            )
+            .values(revoked=True)
+        )
 
     audit = RegistroAuditoria(
         id_usuario=user.id_usuario,
@@ -225,14 +251,14 @@ async def actualizar_usuario(
 
 @router.get("/auditoria")
 async def consultar_auditoria(
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=500),
     user: Usuario = Depends(require_permission(Permission.CONSULTAR_BITACORA_GLOBAL)),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = (
         select(RegistroAuditoria)
         .order_by(RegistroAuditoria.creado_en.desc())
-        .limit(min(limit, 500))
+        .limit(limit)
     )
     rows = (await db.execute(stmt)).scalars().all()
     return [

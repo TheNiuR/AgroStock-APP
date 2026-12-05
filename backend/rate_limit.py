@@ -13,6 +13,7 @@ from backend.config import get_settings
 class SlidingWindowRateLimiter:
     def __init__(self) -> None:
         self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+        self._windows: dict[tuple[str, str], float] = {}
         self._lock = threading.Lock()
 
     def check(
@@ -21,7 +22,18 @@ class SlidingWindowRateLimiter:
         """Devuelve (permitido, retry_after_segundos)."""
         now = time.monotonic()
         with self._lock:
-            hits = self._hits[(scope, key)]
+            if len(self._hits) > 1000:
+                stale_keys = [
+                    k
+                    for k, q in self._hits.items()
+                    if not q or q[-1] <= now - self._windows.get(k, window_seconds)
+                ]
+                for k in stale_keys:
+                    del self._hits[k]
+                    self._windows.pop(k, None)
+            bucket = (scope, key)
+            self._windows[bucket] = window_seconds
+            hits = self._hits[bucket]
             cutoff = now - window_seconds
             while hits and hits[0] <= cutoff:
                 hits.popleft()
@@ -34,6 +46,7 @@ class SlidingWindowRateLimiter:
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
+            self._windows.clear()
 
 
 limiter = SlidingWindowRateLimiter()

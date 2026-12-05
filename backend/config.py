@@ -18,8 +18,7 @@ def _env_bool(name: str) -> bool | None:
 class Settings:
     def __init__(self) -> None:
         self.ENV: str = os.getenv("ENV", "development").strip().lower()
-        is_prod = self.ENV == "production"
-        is_dev_or_test = self.ENV in ("development", "test")
+        is_prod = self.ENV.lower() not in ("development", "test")
 
         self.DATABASE_URL: str = os.getenv(
             "DATABASE_URL", "sqlite+aiosqlite:///./agrostock_dev.db"
@@ -59,9 +58,9 @@ class Settings:
 
         # Usuarios demo / reset administrativo: solo dev/test salvo override explícito
         seed_env = _env_bool("SEED_DEMO_USERS")
-        self.SEED_DEMO_USERS: bool = seed_env if seed_env is not None else is_dev_or_test
+        self.SEED_DEMO_USERS: bool = seed_env if seed_env is not None else (not is_prod)
         reset_env = _env_bool("ALLOW_ADMIN_RESET")
-        self.ALLOW_ADMIN_RESET: bool = reset_env if reset_env is not None else is_dev_or_test
+        self.ALLOW_ADMIN_RESET: bool = reset_env if reset_env is not None else (not is_prod)
 
         # Rate limiting: activo por defecto, desactivado en ENV=test salvo override explícito
         rl_env = _env_bool("RATE_LIMIT_ENABLED")

@@ -39,8 +39,8 @@ async def procesar_movimiento_transaccional(
 ) -> dict:
     """
     Ejecuta un movimiento de inventario de forma atómica e idempotente:
-    1. Idempotencia por id_transaccion_local.
-    2. Verificación de permisos RBAC en servidor según tipo de operación y trazabilidad.
+    1. Verificación de permisos RBAC en servidor según tipo de operación.
+    2. Idempotencia por id_transaccion_local.
     3. Validación de producto (por id_producto con fallback a codigo_sku), categoría y DIIO normalizado.
     4. Actualización atómica de stock con protección contra stock negativo.
     5. Registro de auditoría y evento en sync_outbox.
@@ -57,21 +57,7 @@ async def procesar_movimiento_transaccional(
     user_id = actor_id or user.id_usuario
     role_name = actor_role or user.rol.nombre_rol
 
-    # 1. Idempotencia: si ya fue procesado antes, devolver resultado previo sin tocar stock
-    existing_res = await db.execute(
-        select(Movimiento).where(Movimiento.id_transaccion_local == tx_id)
-    )
-    existing = existing_res.scalar_one_or_none()
-    if existing:
-        return {
-            "estado": "YA_PROCESADO",
-            "mensaje": "La transacción ya se encontraba registrada.",
-            "client_transaction_id": tx_id,
-            "id_transaccion_local": tx_id,
-            "server_transaction_id": existing.id_movimiento,
-        }
-
-    # 2. Verificar permisos por tipo de operación
+    # 1. Verificar permisos por tipo de operación antes de consultar idempotencia
     if tipo_op == "EGRESO" and not has_permission(role_name, Permission.EGRESO_GENERAL):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -87,12 +73,43 @@ async def procesar_movimiento_transaccional(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"El perfil '{role_name}' no tiene permiso para realizar ajustes de stock.",
         )
-
     if tipo_op == "TRASPASO" and not has_permission(role_name, Permission.TRASPASO_BODEGA):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"El perfil '{role_name}' no tiene permiso para realizar traspasos entre bodegas.",
         )
+
+    # 2. Idempotencia: si ya fue procesado antes, devolver resultado previo sin tocar stock
+    existing_res = await db.execute(
+        select(Movimiento).where(Movimiento.id_transaccion_local == tx_id)
+    )
+    existing = existing_res.scalar_one_or_none()
+    if existing:
+        if tipo_op == "EGRESO" and not has_permission(role_name, Permission.EGRESO_DIIO):
+            requiere_diio_prev = bool(existing.requiere_diio)
+            if not requiere_diio_prev:
+                target_prod_id = prod_id if prod_id is not None else existing.id_producto
+                target_prod = (
+                    await db.execute(
+                        select(Producto)
+                        .options(selectinload(Producto.categoria))
+                        .where(Producto.id_producto == target_prod_id)
+                    )
+                ).scalar_one_or_none()
+                if target_prod and target_prod.categoria:
+                    requiere_diio_prev = bool(target_prod.categoria.exige_trazabilidad)
+            if requiere_diio_prev:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"El perfil '{role_name}' no tiene permiso para retirar insumos con trazabilidad DIIO.",
+                )
+        return {
+            "estado": "YA_PROCESADO",
+            "mensaje": "La transacción ya se encontraba registrada.",
+            "client_transaction_id": tx_id,
+            "id_transaccion_local": tx_id,
+            "server_transaction_id": existing.id_movimiento,
+        }
 
     if tipo_op == "INGRESO" and not (item.documento_referencia and item.documento_referencia.strip()):
         raise HTTPException(
@@ -204,6 +221,11 @@ async def procesar_movimiento_transaccional(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="La bodega destino está inactiva.",
+            )
+        if bod_dest.id_bodega == producto.id_bodega:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="La bodega destino debe ser distinta a la bodega origen.",
             )
         bodega_destino_id = bod_dest.id_bodega
 

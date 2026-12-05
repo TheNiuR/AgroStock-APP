@@ -178,7 +178,7 @@ class _HistorialScreenState extends State<HistorialScreen> {
   }
 
   void _setCantidad(double val) {
-    final clamped = val.clamp(1.0, 999999.0);
+    final clamped = val.clamp(0.01, 999999.0);
     HapticFeedback.selectionClick();
     setState(() {
       _cantidad = clamped;
@@ -923,8 +923,13 @@ class _HistorialScreenState extends State<HistorialScreen> {
                               suffixStyle: AppTheme.metadataStyle.copyWith(fontWeight: FontWeight.w700),
                             ),
                             onChanged: (v) {
-                              final p = double.tryParse(v.replaceAll(',', '.'));
-                              if (p != null && p >= 0) setState(() => _cantidad = p);
+                              final trimmed = v.trim();
+                              if (trimmed.isEmpty) {
+                                setState(() => _cantidad = 0.0);
+                                return;
+                              }
+                              final p = double.tryParse(trimmed.replaceAll(',', '.'));
+                              setState(() => _cantidad = (p == null || p <= 0) ? 0.0 : p);
                             },
                           ),
                         ),

@@ -180,8 +180,31 @@ async def actualizar_producto(
     if req.unidad_medida is not None:
         prod.unidad_medida = req.unidad_medida.strip()
     if req.id_bodega is not None:
+        bod = (
+            await db.execute(
+                select(Bodega).where(
+                    Bodega.id_bodega == req.id_bodega,
+                    Bodega.activo.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if not bod:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bodega inexistente o inactiva.",
+            )
         prod.id_bodega = req.id_bodega
     if req.id_categoria is not None:
+        cat = (
+            await db.execute(
+                select(Categoria).where(Categoria.id_categoria == req.id_categoria)
+            )
+        ).scalar_one_or_none()
+        if not cat:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Categoría inexistente.",
+            )
         prod.id_categoria = req.id_categoria
     if req.precio_referencia is not None:
         prod.precio_referencia = req.precio_referencia
@@ -207,6 +230,7 @@ async def actualizar_producto(
     stmt_ref = (
         select(Producto)
         .options(selectinload(Producto.categoria), selectinload(Producto.bodega))
+        .execution_options(populate_existing=True)
         .where(Producto.id_producto == prod.id_producto)
     )
     prod = (await db.execute(stmt_ref)).scalar_one()

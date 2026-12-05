@@ -403,6 +403,27 @@ class _ControlAlertasScreenState extends State<ControlAlertasScreen> {
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (dCtx) => AlertDialog(
+                                  title: const Text('¿Descartar operación con error?'),
+                                  content: const Text(
+                                    'Esta acción eliminará el movimiento fallido de la cola local y no podrá recuperarse.',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.of(dCtx).pop(false),
+                                      child: const Text('Cancelar'),
+                                    ),
+                                    ElevatedButton(
+                                      onPressed: () => Navigator.of(dCtx).pop(true),
+                                      style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+                                      child: const Text('Descartar'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed != true) return;
                               await DatabaseHelper.instance.descartarTransaccionError(tx.clientUuid);
                               await _loadAll();
                               widget.onSynced?.call();

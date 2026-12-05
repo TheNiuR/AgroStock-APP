@@ -87,189 +87,240 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
   }
 
   Future<void> _restablecerPinDialog(Map<String, dynamic> u) async {
-    final pinCtrl = TextEditingController(text: '123456');
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Restablecer PIN · ${u['nombre']}',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+    final pinCtrl = TextEditingController();
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.card,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
+        ),
+        builder: (ctx) {
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Restablecer PIN · ${u['nombre']}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${u['rut']} · ${_rolBadge(u['rol'].toString()).label}',
-                style: AppTheme.monoStyle.copyWith(color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: pinCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(labelText: 'Nuevo PIN de 6 dígitos'),
-              ),
-              const SizedBox(height: 10),
-              ElevatedButton(
-                onPressed: () async {
-                  if (pinCtrl.text.trim().length != 6) return;
-                  await DatabaseHelper.instance.guardarUsuarioLocal(
-                    rut: u['rut'].toString(),
-                    nombre: u['nombre'].toString(),
-                    rol: u['rol'].toString(),
-                    pin: pinCtrl.text.trim(),
-                    activo: (u['activo'] ?? 1) == 1,
-                    usuarioAdmin: AuthService.instance.currentUser?.nombre ?? 'Administrador',
-                  );
-                  HapticFeedback.mediumImpact();
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _loadAdminData();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('PIN restablecido para ${u['nombre']}.'),
-                        backgroundColor: AppColors.emeraldDark,
-                      ),
+                const SizedBox(height: 6),
+                Text(
+                  '${u['rut']} · ${_rolBadge(u['rol'].toString()).label}',
+                  style: AppTheme.monoStyle.copyWith(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: pinCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(labelText: 'Nuevo PIN de 6 dígitos'),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton(
+                  onPressed: () async {
+                    final newPin = pinCtrl.text.trim();
+                    if (!RegExp(r'^\d{6}$').hasMatch(newPin)) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('El PIN debe tener exactamente 6 dígitos numéricos.'),
+                            backgroundColor: AppColors.warning,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    final rut = u['rut'].toString();
+                    if (AuthService.instance.hasRemoteSession) {
+                      await SyncService.instance.actualizarUsuarioRemoto(
+                        rut: rut,
+                        pin: newPin,
+                      );
+                    }
+                    await DatabaseHelper.instance.guardarUsuarioLocal(
+                      rut: rut,
+                      nombre: u['nombre'].toString(),
+                      rol: u['rol'].toString(),
+                      pin: newPin,
+                      activo: (u['activo'] ?? 1) == 1,
+                      usuarioAdmin: AuthService.instance.currentUser?.nombre ?? 'Administrador',
                     );
-                  }
-                },
-                child: const Text('Guardar nuevo PIN'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+                    HapticFeedback.mediumImpact();
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    await _loadAdminData();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('PIN restablecido para ${u['nombre']}.'),
+                          backgroundColor: AppColors.emeraldDark,
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Guardar nuevo PIN'),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    } finally {
+      pinCtrl.dispose();
+    }
   }
 
   Future<void> _abrirModalCrearUsuario() async {
     final rutCtrl = TextEditingController();
     final nombreCtrl = TextEditingController();
-    final pinCtrl = TextEditingController(text: '123456');
+    final pinCtrl = TextEditingController();
     String rol = 'OPERARIO';
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Nuevo usuario autorizado',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: rutCtrl,
-                      decoration: const InputDecoration(labelText: 'RUT (Ej: 18.444.555-6)'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: nombreCtrl,
-                      decoration: const InputDecoration(labelText: 'Nombre completo'),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      value: rol,
-                      decoration: const InputDecoration(labelText: 'Rol RBAC'),
-                      items: const [
-                        DropdownMenuItem(value: 'OPERARIO', child: Text('Operario')),
-                        DropdownMenuItem(value: 'OPERARIO_SANITARIO', child: Text('Operario Sanitario')),
-                        DropdownMenuItem(value: 'ASISTENTE_BODEGA', child: Text('Bodeguero')),
-                        DropdownMenuItem(value: 'ADMINISTRADOR', child: Text('Administrador')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setModalState(() => rol = v);
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: pinCtrl,
-                      keyboardType: TextInputType.number,
-                      maxLength: 6,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(labelText: 'PIN de 6 dígitos'),
-                    ),
-                    const SizedBox(height: 10),
-                    ElevatedButton(
-                      onPressed: () async {
-                        if (rutCtrl.text.trim().isEmpty || nombreCtrl.text.trim().isEmpty) return;
-                        final pinVal = pinCtrl.text.length == 6 ? pinCtrl.text : '123456';
-                        final remote = await SyncService.instance.crearUsuarioRemoto(
-                          rut: rutCtrl.text,
-                          nombre: nombreCtrl.text,
-                          rol: rol,
-                          pin: pinVal,
-                        );
-                        await DatabaseHelper.instance.guardarUsuarioLocal(
-                          rut: rutCtrl.text,
-                          nombre: nombreCtrl.text,
-                          rol: rol,
-                          pin: pinVal,
-                          activo: true,
-                          usuarioAdmin: AuthService.instance.currentUser?.nombre ?? 'Administrador',
-                        );
-                        HapticFeedback.mediumImpact();
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        await _loadAdminData();
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(remote.ok ? 'Usuario creado y sincronizado.' : remote.message),
-                              backgroundColor: remote.ok ? AppColors.emeraldDark : AppColors.warning,
-                            ),
-                          );
-                        }
-                      },
-                      child: const Text('Crear usuario'),
-                    ),
-                  ],
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.card,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppTheme.sheetRadius)),
+        ),
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              return Padding(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 20,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
                 ),
-              ),
-            );
-          },
-        );
-      },
-    );
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Nuevo usuario autorizado',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: rutCtrl,
+                        decoration: const InputDecoration(labelText: 'RUT (Ej: 18.444.555-6)'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: nombreCtrl,
+                        decoration: const InputDecoration(labelText: 'Nombre completo'),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: rol,
+                        decoration: const InputDecoration(labelText: 'Rol RBAC'),
+                        items: const [
+                          DropdownMenuItem(value: 'OPERARIO', child: Text('Operario')),
+                          DropdownMenuItem(value: 'OPERARIO_SANITARIO', child: Text('Operario Sanitario')),
+                          DropdownMenuItem(value: 'ASISTENTE_BODEGA', child: Text('Bodeguero')),
+                          DropdownMenuItem(value: 'ADMINISTRADOR', child: Text('Administrador')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => rol = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: pinCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        decoration: const InputDecoration(labelText: 'PIN de 6 dígitos'),
+                      ),
+                      const SizedBox(height: 10),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final rut = rutCtrl.text.trim();
+                          final nombre = nombreCtrl.text.trim();
+                          final pinVal = pinCtrl.text.trim();
+                          if (rut.isEmpty || nombre.isEmpty) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Completa RUT y nombre completo.'),
+                                  backgroundColor: AppColors.warning,
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          if (!RegExp(r'^\d{6}$').hasMatch(pinVal)) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('El PIN debe tener exactamente 6 dígitos numéricos.'),
+                                  backgroundColor: AppColors.warning,
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          final remote = await SyncService.instance.crearUsuarioRemoto(
+                            rut: rut,
+                            nombre: nombre,
+                            rol: rol,
+                            pin: pinVal,
+                          );
+                          await DatabaseHelper.instance.guardarUsuarioLocal(
+                            rut: rut,
+                            nombre: nombre,
+                            rol: rol,
+                            pin: pinVal,
+                            activo: true,
+                            usuarioAdmin: AuthService.instance.currentUser?.nombre ?? 'Administrador',
+                          );
+                          HapticFeedback.mediumImpact();
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          await _loadAdminData();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(remote.ok ? 'Usuario creado y sincronizado.' : remote.message),
+                                backgroundColor: remote.ok ? AppColors.emeraldDark : AppColors.warning,
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Crear usuario'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      rutCtrl.dispose();
+      nombreCtrl.dispose();
+      pinCtrl.dispose();
+    }
   }
 
   Future<void> _abrirModalFormularioBodega({Map<String, dynamic>? bodegaActual}) async {
@@ -862,13 +913,17 @@ class _AdminReportesScreenState extends State<AdminReportesScreen> {
                       activeThumbColor: AppColors.primary,
                       onChanged: (v) async {
                         HapticFeedback.selectionClick();
-                        await DatabaseHelper.instance.guardarUsuarioLocal(
+                        await DatabaseHelper.instance.actualizarEstadoUsuarioLocal(
                           rut: rut,
-                          nombre: nombre,
-                          rol: rol,
                           activo: v,
                           usuarioAdmin: adminName,
                         );
+                        if (AuthService.instance.hasRemoteSession) {
+                          await SyncService.instance.actualizarUsuarioRemoto(
+                            rut: rut,
+                            activo: v,
+                          );
+                        }
                         await _loadAdminData();
                       },
                     ),
