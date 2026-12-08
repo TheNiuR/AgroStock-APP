@@ -7,8 +7,16 @@ from backend import rate_limit, supabase_mirror
 from backend.app import create_app
 from backend.config import Settings, get_settings
 from backend.database import get_engine
-from backend.migrations import run_schema_migrations
+from backend.migrations import (
+    _V005_CHECK_AJUSTE_ZERO,
+    _V005_CHECK_TRASPASO,
+    _migrate_movimiento_checks_postgres,
+    run_schema_migrations,
+)
 from backend.models import Usuario
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import create_async_engine
 from tests.test_agrostock import auth_headers, login_as
 
 
@@ -292,3 +300,326 @@ async def test_run_schema_migrations_es_idempotente():
     second = await run_schema_migrations(engine)
     assert first == []
     assert second == []
+
+
+@pytest.mark.asyncio
+async def test_traspaso_via_sync_batch_procesado_e_idempotente(client):
+    tok_admin = await login_as(client, "151112223")
+    prod = await _create_isolated_product(
+        client, auth_headers(tok_admin["access_token"]), stock_actual=45.0
+    )
+    prod_id = prod["id_producto"]
+
+    tok_asist = await login_as(client, "162223334")
+    asist_hdrs = auth_headers(tok_asist["access_token"])
+    tx_uuid = str(uuid.uuid4())
+    batch_payload = {
+        "transacciones": [
+            {
+                "id_transaccion_local": tx_uuid,
+                "id_producto": prod_id,
+                "tipo_operacion": "TRASPASO",
+                "cantidad": 10.0,
+                "bodega_destino": "Bodega de Fertilizantes",
+                "observacion": "Traspaso regresion sync/batch",
+            }
+        ]
+    }
+
+    r1 = await client.post("/api/v1/sync/batch", headers=asist_hdrs, json=batch_payload)
+    assert r1.status_code == 200, r1.text
+    body1 = r1.json()
+    assert body1["rechazados"] == []
+    assert len(body1["procesados"]) == 1
+    assert body1["procesados"][0]["estado"] == "PROCESADO"
+
+    # Reenvío idempotente con el mismo UUID -> YA_PROCESADO sin error
+    r2 = await client.post("/api/v1/sync/batch", headers=asist_hdrs, json=batch_payload)
+    assert r2.status_code == 200, r2.text
+    body2 = r2.json()
+    assert body2["rechazados"] == []
+    assert body2["procesados"][0]["estado"] == "YA_PROCESADO"
+
+    ins_after = (await client.get(f"/api/v1/insumos/{prod_id}", headers=asist_hdrs)).json()
+    assert ins_after["bodega"] == "Bodega de Fertilizantes"
+    assert ins_after["stock_actual"] == pytest.approx(45.0)
+
+
+@pytest.mark.asyncio
+async def test_migracion_esquema_legado_sqlite_corrige_integrity_error_traspaso_y_ajuste_cero(
+    tmp_path,
+):
+    """Regresión E-01: BD creada pre-ccce416 sin 'TRASPASO' ni 'AJUSTE=0' en CHECK constraints."""
+    legacy_db = tmp_path / "legacy_pre_ccce416.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{legacy_db}", future=True)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("CREATE TABLE rol (id_rol INTEGER PRIMARY KEY, nombre_rol VARCHAR(40))")
+            )
+            await conn.execute(
+                text(
+                    "CREATE TABLE usuario ("
+                    "id_usuario VARCHAR(36) PRIMARY KEY, "
+                    "id_rol INTEGER NOT NULL, "
+                    "identificador VARCHAR(30) NOT NULL, "
+                    "nombre_completo VARCHAR(120) NOT NULL, "
+                    "pin_hash TEXT NOT NULL, "
+                    "activo BOOLEAN NOT NULL DEFAULT 1)"
+                )
+            )
+            await conn.execute(
+                text(
+                    "CREATE TABLE bodega ("
+                    "id_bodega INTEGER PRIMARY KEY, "
+                    "nombre_ubicacion VARCHAR(100) NOT NULL)"
+                )
+            )
+            await conn.execute(
+                text(
+                    "CREATE TABLE categoria ("
+                    "id_categoria INTEGER PRIMARY KEY, "
+                    "nombre_categoria VARCHAR(80) NOT NULL)"
+                )
+            )
+            await conn.execute(
+                text(
+                    "CREATE TABLE producto ("
+                    "id_producto INTEGER PRIMARY KEY, "
+                    "id_bodega INTEGER NOT NULL, "
+                    "id_categoria INTEGER NOT NULL, "
+                    "codigo_sku VARCHAR(60) NOT NULL, "
+                    "descripcion VARCHAR(180) NOT NULL, "
+                    "stock_actual NUMERIC(14,3) NOT NULL DEFAULT 0, "
+                    "stock_minimo NUMERIC(14,3) NOT NULL DEFAULT 0, "
+                    "unidad_medida VARCHAR(20) NOT NULL)"
+                )
+            )
+            await conn.execute(
+                text(
+                    "CREATE TABLE animal ("
+                    "id_animal VARCHAR(36) PRIMARY KEY, "
+                    "diio VARCHAR(40) NOT NULL, "
+                    "estado VARCHAR(20) NOT NULL)"
+                )
+            )
+            await conn.execute(
+                text(
+                    "CREATE TABLE proveedor ("
+                    "id_proveedor INTEGER PRIMARY KEY, "
+                    "identificador VARCHAR(30) NOT NULL, "
+                    "razon_social VARCHAR(160) NOT NULL)"
+                )
+            )
+            # Tabla movimiento legada (pre-ccce416): sin id_bodega_destino, sin 'TRASPASO', cantidad > 0
+            await conn.execute(
+                text(
+                    "CREATE TABLE movimiento ("
+                    "id_movimiento VARCHAR(36) PRIMARY KEY, "
+                    "id_transaccion_local VARCHAR(36) NOT NULL UNIQUE, "
+                    "id_usuario VARCHAR(36) NOT NULL REFERENCES usuario(id_usuario), "
+                    "id_producto INTEGER NOT NULL REFERENCES producto(id_producto), "
+                    "id_animal VARCHAR(36) REFERENCES animal(id_animal), "
+                    "id_proveedor INTEGER REFERENCES proveedor(id_proveedor), "
+                    "tipo_operacion VARCHAR(12) NOT NULL, "
+                    "cantidad NUMERIC(14,3) NOT NULL, "
+                    "requiere_diio BOOLEAN NOT NULL DEFAULT 0, "
+                    "documento_referencia VARCHAR(100), "
+                    "observacion TEXT, "
+                    "fecha_hora_cliente DATETIME, "
+                    "recibido_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "estado_sincronizacion VARCHAR(16) NOT NULL DEFAULT 'PROCESADO', "
+                    "CONSTRAINT ck_movimiento_tipo CHECK (tipo_operacion IN ('INGRESO', 'EGRESO', 'AJUSTE')), "
+                    "CONSTRAINT ck_movimiento_cantidad_pos CHECK (cantidad > 0), "
+                    "CONSTRAINT ck_movimiento_estado_sync CHECK ("
+                    "estado_sincronizacion IN ('RECIBIDO', 'PROCESADO', 'RECHAZADO')), "
+                    "CONSTRAINT ck_movimiento_diio CHECK (NOT requiere_diio OR id_animal IS NOT NULL))"
+                )
+            )
+            await conn.execute(
+                text("INSERT INTO rol (id_rol, nombre_rol) VALUES (1, 'ADMINISTRADOR')")
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO usuario (id_usuario, id_rol, identificador, nombre_completo, pin_hash) "
+                    "VALUES ('u-1', 1, '151112223', 'Admin Legacy', 'hash')"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO bodega (id_bodega, nombre_ubicacion) "
+                    "VALUES (1, 'Bodega Origen'), (2, 'Bodega Destino')"
+                )
+            )
+            await conn.execute(
+                text("INSERT INTO categoria (id_categoria, nombre_categoria) VALUES (1, 'General')")
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO producto (id_producto, id_bodega, id_categoria, codigo_sku, "
+                    "descripcion, stock_actual, stock_minimo, unidad_medida) "
+                    "VALUES (1, 1, 1, 'INS-LEG', 'Insumo Legado', 50, 5, 'kg')"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                    "id_producto, tipo_operacion, cantidad) "
+                    "VALUES ('m-hist', 'tx-hist', 'u-1', 1, 'EGRESO', 5)"
+                )
+            )
+
+        # 1. Antes de migrar: TRASPASO y AJUSTE=0 deben fallar con IntegrityError
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                        "id_producto, tipo_operacion, cantidad) "
+                        "VALUES ('m-fail-1', 'tx-fail-1', 'u-1', 1, 'TRASPASO', 10)"
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                        "id_producto, tipo_operacion, cantidad) "
+                        "VALUES ('m-fail-2', 'tx-fail-2', 'u-1', 1, 'AJUSTE', 0)"
+                    )
+                )
+
+        # 2. Aplicar migraciones
+        applied_now = await run_schema_migrations(engine)
+        assert "2026_02_movimiento_id_bodega_destino" in applied_now
+        assert _V005_CHECK_TRASPASO in applied_now
+        assert _V005_CHECK_AJUSTE_ZERO in applied_now
+
+        # 3. Después de migrar: dato histórico intacto y TRASPASO / AJUSTE=0 permitidos
+        async with engine.begin() as conn:
+            hist_count = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM movimiento WHERE id_movimiento = 'm-hist'")
+                )
+            ).scalar_one()
+            assert hist_count == 1
+
+            await conn.execute(
+                text(
+                    "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                    "id_producto, id_bodega_destino, tipo_operacion, cantidad) "
+                    "VALUES ('m-trasp', 'tx-trasp', 'u-1', 1, 2, 'TRASPASO', 10)"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                    "id_producto, tipo_operacion, cantidad) "
+                    "VALUES ('m-aj0', 'tx-aj0', 'u-1', 1, 'AJUSTE', 0)"
+                )
+            )
+
+        # 4. Restricciones válidas siguen activas: EGRESO=0 y tipo inválido rechazados
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                        "id_producto, tipo_operacion, cantidad) "
+                        "VALUES ('m-bad-eg', 'tx-bad-eg', 'u-1', 1, 'EGRESO', 0)"
+                    )
+                )
+
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO movimiento (id_movimiento, id_transaccion_local, id_usuario, "
+                        "id_producto, tipo_operacion, cantidad) "
+                        "VALUES ('m-bad-tp', 'tx-bad-tp', 'u-1', 1, 'INVALIDO', 5)"
+                    )
+                )
+
+        # 5. Re-ejecución idempotente
+        assert await run_schema_migrations(engine) == []
+    finally:
+        await engine.dispose()
+
+
+def test_migracion_checks_postgres_emite_ddl_para_constraints_legadas_y_es_idempotente():
+    """Verifica el DDL PostgreSQL para constraints legadas (nombradas y anónimas) e idempotencia."""
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakePGConn:
+        def __init__(self, constraint_rows):
+            self._rows = constraint_rows
+            self.executed: list[str] = []
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            self.executed.append(sql)
+            if "FROM pg_constraint" in sql:
+                return _FakeResult(self._rows)
+            return _FakeResult([])
+
+    # Caso A: constraints legadas estilo SQLAlchemy (Railway Postgres 18)
+    conn_legacy = _FakePGConn(
+        [
+            (
+                "ck_movimiento_tipo",
+                "CHECK (((tipo_operacion)::text = ANY ((ARRAY['INGRESO'::character varying, "
+                "'EGRESO'::character varying, 'AJUSTE'::character varying])::text[])))",
+            ),
+            ("ck_movimiento_cantidad_pos", "CHECK ((cantidad > (0)::numeric))"),
+            ("ck_movimiento_diio", "CHECK (((NOT requiere_diio) OR (id_animal IS NOT NULL)))"),
+        ]
+    )
+    applied_a: set[str] = set()
+    done_a = _migrate_movimiento_checks_postgres(conn_legacy, applied_a)
+    assert done_a == [_V005_CHECK_TRASPASO, _V005_CHECK_AJUSTE_ZERO]
+    ddl_a = "\n".join(conn_legacy.executed)
+    assert 'DROP CONSTRAINT IF EXISTS "ck_movimiento_tipo"' in ddl_a
+    assert "ADD CONSTRAINT ck_movimiento_tipo CHECK (tipo_operacion IN ('INGRESO', 'EGRESO', 'AJUSTE', 'TRASPASO'))" in ddl_a
+    assert 'DROP CONSTRAINT IF EXISTS "ck_movimiento_cantidad_pos"' in ddl_a
+    assert "ADD CONSTRAINT ck_movimiento_cantidad_pos CHECK ((cantidad > 0) OR (tipo_operacion = 'AJUSTE' AND cantidad >= 0))" in ddl_a
+    assert "ck_movimiento_diio" not in ddl_a
+
+    # Caso B: constraints anónimas estilo schema_postgres.sql (Supabase Postgres 17)
+    conn_anon = _FakePGConn(
+        [
+            (
+                "movimiento_tipo_operacion_check",
+                "CHECK (((tipo_operacion)::text = ANY (ARRAY['INGRESO'::text, 'EGRESO'::text, 'AJUSTE'::text])))",
+            ),
+            ("movimiento_cantidad_check", "CHECK ((cantidad > (0)::numeric))"),
+        ]
+    )
+    done_b = _migrate_movimiento_checks_postgres(conn_anon, set())
+    assert done_b == [_V005_CHECK_TRASPASO, _V005_CHECK_AJUSTE_ZERO]
+    ddl_b = "\n".join(conn_anon.executed)
+    assert 'DROP CONSTRAINT IF EXISTS "movimiento_tipo_operacion_check"' in ddl_b
+    assert 'DROP CONSTRAINT IF EXISTS "movimiento_cantidad_check"' in ddl_b
+
+    # Caso C: esquema ya actualizado -> cero ALTER TABLE (idempotente)
+    conn_fresh = _FakePGConn(
+        [
+            (
+                "ck_movimiento_tipo",
+                "CHECK (((tipo_operacion)::text = ANY (ARRAY['INGRESO'::text, 'EGRESO'::text, 'AJUSTE'::text, 'TRASPASO'::text])))",
+            ),
+            (
+                "ck_movimiento_cantidad_pos",
+                "CHECK (((cantidad > (0)::numeric) OR (((tipo_operacion)::text = 'AJUSTE'::text) AND (cantidad >= (0)::numeric))))",
+            ),
+        ]
+    )
+    done_c = _migrate_movimiento_checks_postgres(conn_fresh, set())
+    assert done_c == []
+    assert not any("ALTER TABLE" in s for s in conn_fresh.executed)
